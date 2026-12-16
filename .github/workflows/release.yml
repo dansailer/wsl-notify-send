@@ -20,7 +20,7 @@ jobs:
       attestations: write
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event.release.tag_name }}
@@ -35,16 +35,23 @@ jobs:
             exit 1
           fi
 
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: 2026.9.10
-          cache: true
+          version: 2026.11.9
+          cache: false # release builds do not read or write the tool cache
           github_token: ''
 
       - name: Build Windows backend
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: mise run build-windows --version "$RELEASE_TAG"
+
+      - name: Build Linux notify-send
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GOOS: linux
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-X main.Version=$RELEASE_TAG" -o notify-send .
 
       - name: Package platform assets
         shell: bash
@@ -54,12 +61,14 @@ jobs:
           rm -rf dist
           mkdir -p dist/linux-x64 dist/windows-x64
 
-          install -m 0755 bin/notify-send dist/linux-x64/notify-send
+          install -m 0755 notify-send dist/linux-x64/notify-send
           install -m 0755 notify-send.exe dist/linux-x64/notify-send.exe
-          tar -C dist/linux-x64 -czf dist/notify-send-linux-x64.tar.gz notify-send notify-send.exe
+          cp LICENSE README.md dist/linux-x64/
+          tar -C dist/linux-x64 -czf dist/notify-send-linux-x64.tar.gz notify-send notify-send.exe LICENSE README.md
 
           install -m 0755 notify-send.exe dist/windows-x64/notify-send.exe
-          (cd dist/windows-x64 && python3 -m zipfile -c ../notify-send-windows-x64.zip notify-send.exe)
+          cp LICENSE README.md dist/windows-x64/
+          (cd dist/windows-x64 && python3 -m zipfile -c ../notify-send-windows-x64.zip notify-send.exe LICENSE README.md)
 
           (
             cd dist
@@ -68,7 +77,7 @@ jobs:
           )
 
       - name: Attest release assets
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/notify-send-linux-x64.tar.gz

@@ -1,4 +1,3 @@
-# Build and test artifacts
 notify-send.exe
 *.test
 
@@ -6,3 +5,5 @@ notify-send.exe
 go.work
 .idea/
 .vscode/
+notify-send.test.exe
+/notify-send

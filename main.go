@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -53,10 +54,6 @@ type options struct {
 
 var sendNotification = sendWindowsNotification
 
-func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
-}
-
 func run(args []string, stdout, stderr io.Writer) int {
 	opts, positional, err := parseOptions(args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -93,6 +90,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if request.AppIcon != "" && request.Icon == "" {
 		request.Icon = request.AppIcon
 	}
+	if strings.TrimSpace(request.AppName) == "" {
+		request.AppName = defaultAppName()
+	}
 	if len(request.Actions) > 0 {
 		request.Wait = true
 	}
@@ -125,7 +125,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 func parseOptions(args []string) (options, []string, error) {
 	opts := options{
 		notificationRequest: notificationRequest{
-			AppName:           "notify-send",
 			Urgency:           "normal",
 			ExpireTime:        -1,
 			IDFD:              -1,
@@ -170,7 +169,7 @@ func parseOptions(args []string) (options, []string, error) {
 	flags.BoolVar(&opts.help, "?", false, "show help")
 	flags.BoolVar(&opts.debug, "debug", false, "print backend diagnostics")
 
-	if err := flags.Parse(args); err != nil {
+	if err := flags.Parse(expandShortFlags(args)); err != nil {
 		return options{}, nil, err
 	}
 
@@ -182,6 +181,39 @@ func parseOptions(args []string) (options, []string, error) {
 	}
 
 	return opts, flags.Args(), nil
+}
+
+// booleanShortFlags are the libnotify short options that take no value.
+const booleanShortFlags = "epwv?"
+
+// expandShortFlags splits combined short boolean options the way GLib's option
+// parser does for libnotify's notify-send: -ep becomes -e -p. A group that
+// contains an option with a value, or an unknown letter, is left unchanged so
+// the flag parser reports it as unknown. Parsing stops at --.
+func expandShortFlags(args []string) []string {
+	expanded := make([]string, 0, len(args))
+	for i, arg := range args {
+		if arg == "--" {
+			return append(expanded, args[i:]...)
+		}
+		if len(arg) > 2 && arg[0] == '-' && arg[1] != '-' && allBooleanShorts(arg[1:]) {
+			for _, c := range arg[1:] {
+				expanded = append(expanded, "-"+string(c))
+			}
+			continue
+		}
+		expanded = append(expanded, arg)
+	}
+	return expanded
+}
+
+func allBooleanShorts(letters string) bool {
+	for _, c := range letters {
+		if !strings.ContainsRune(booleanShortFlags, c) {
+			return false
+		}
+	}
+	return true
 }
 
 func unescapeBody(body string) string {
@@ -206,8 +238,11 @@ func writeNotificationID(fd, id int) error {
 	if file == nil {
 		return fmt.Errorf("invalid file descriptor %d", fd)
 	}
-	_, writeErr := fmt.Fprintf(file, "%d\n", id)
-	return errors.Join(writeErr, file.Close())
+	// The descriptor belongs to the caller, so it is not closed here, and the
+	// finalizer must not close it later either.
+	runtime.SetFinalizer(file, nil)
+	_, err := fmt.Fprintf(file, "%d\n", id)
+	return err
 }
 
 func printUsage(w io.Writer) {
@@ -232,6 +267,11 @@ func printUsage(w io.Writer) {
 	writeLine(w, "  -?, --help")
 	writeLine(w, "  -v, --version")
 	writeLine(w, "      --debug")
+	writeLine(w)
+	writeLine(w, "OpenCode plugin (WSL only, used alone):")
+	writeLine(w, "      --install-opencode-plugin [--force]")
+	writeLine(w, "      --uninstall-opencode-plugin")
+	writeLine(w, "      --print-opencode-plugin")
 }
 
 func writef(w io.Writer, format string, args ...any) {

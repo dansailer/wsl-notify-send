@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege by default; jobs opt in to what they need.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Installs the tools pinned in mise.toml / mise.lock and the Go version from go.mod.
+      - name: Set up mise
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.11.9
+          cache: true
+
+      - name: Run tests
+        run: mise run test
+
+      - name: Test WSL-side notify-send
+        if: matrix.os == 'ubuntu-24.04'
+        run: mise run test-launcher
+
+      - name: Build Windows executable
+        if: matrix.os == 'windows-2022'
+        run: mise run build-windows --version "ci-${{ github.sha }}"
+
+      - name: Check Windows executable
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: |
+          $expected = "notify-send ci-${{ github.sha }}"
+          $actual = (& .\notify-send.exe --version).Trim()
+          if ($actual -ne $expected) {
+            throw "version = '$actual', want '$expected'"
+          }
+
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.11.9
+          cache: true
+
+      - name: Cross-compile
+        run: mise run build-all
+
+      - name: Go formatting, vet and golangci-lint
+        if: ${{ !cancelled() }}
+        run: mise run lint
+
+      - name: shellcheck
+        if: ${{ !cancelled() }}
+        run: mise run shellcheck
+
+      - name: jactionlint (workflow lint, security audit and shellcheck)
+        if: ${{ !cancelled() }}
+        run: mise run lint-actions
+
+      - name: govulncheck
+        if: ${{ !cancelled() }}
+        run: mise run vulncheck
+
+      - name: Dependency metadata
+        if: ${{ !cancelled() }}
+        run: mise run deps-check
