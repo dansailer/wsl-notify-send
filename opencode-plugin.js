@@ -1,7 +1,7 @@
 // OpenCode V2 server plugin: shows a Windows toast through notify-send (wsl-notify-send)
 // when OpenCode waits for your input (permission or form/question) and when a session finishes.
 //
-// Install: copy this file to ~/.config/opencode/plugins/wsl-notify-send.js and restart OpenCode.
+// Install with: notify-send --install-opencode-plugin   (writes ~/.config/opencode/plugins/wsl-notify-send.js)
 // Requires `notify-send` (the wsl-notify-send wrapper) on the PATH of the OpenCode process.
 import { spawn } from "node:child_process"
 import { Plugin } from "@opencode/plugin"

@@ -89,7 +89,8 @@ func resolveIcon(request notificationRequest) (path string, staged bool, cleanup
 	}
 	path, err = defaultIconPath()
 	if err != nil {
-		return "", false, nil, err
+		// A missing default icon must not stop the notification.
+		return "", false, noop, nil
 	}
 	return path, false, noop, nil
 }

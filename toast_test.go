@@ -61,3 +61,19 @@ func TestToastXMLDropsInvalidCharacters(t *testing.T) {
 		t.Fatalf("toast XML is not well formed: %v", err)
 	}
 }
+
+func TestToastXMLTruncatesLongText(t *testing.T) {
+	long := strings.Repeat("ä", maxToastText+50)
+	got := toastXML(long, "short", "", false, true)
+	want := strings.Repeat("ä", maxToastText-1) + "…"
+	if !strings.Contains(got, "<text>"+want+"</text>") {
+		t.Fatalf("long title was not truncated to %d characters: %s", maxToastText, got[:200])
+	}
+	if !strings.Contains(got, "<text>short</text>") {
+		t.Fatalf("short body changed: %s", got)
+	}
+	exact := strings.Repeat("b", maxToastText)
+	if truncateText(exact) != exact {
+		t.Fatal("text of exactly maxToastText characters was truncated")
+	}
+}

@@ -3,12 +3,20 @@ package main
 import (
 	"encoding/xml"
 	"strings"
+	"unicode/utf8"
 )
 
 // toastXML builds the Windows toast payload (ToastGeneric template).
 // Text is escaped by encoding/xml; characters that XML 1.0 cannot represent
 // are dropped.
+// maxToastText is the longest title or body sent to Windows. Toasts show only
+// a few lines, and Windows limits the size of a process environment block,
+// which carries the payload to PowerShell.
+const maxToastText = 1024
+
 func toastXML(title, body, icon string, long, silent bool) string {
+	title = truncateText(title)
+	body = truncateText(body)
 	var b strings.Builder
 	b.WriteString(`<toast duration="`)
 	if long {
@@ -38,6 +46,14 @@ func toastXML(title, body, icon string, long, silent bool) string {
 	}
 	b.WriteString("</toast>")
 	return b.String()
+}
+
+func truncateText(value string) string {
+	if utf8.RuneCountInString(value) <= maxToastText {
+		return value
+	}
+	runes := []rune(value)
+	return string(runes[:maxToastText-1]) + "…"
 }
 
 func escapeXML(value string) string {

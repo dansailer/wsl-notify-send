@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -171,5 +172,19 @@ func TestRegistrySafeAppID(t *testing.T) {
 		if got := registrySafeAppID(in); got != want {
 			t.Errorf("registrySafeAppID(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestToastEnvOverridesExistingPayloadVariables(t *testing.T) {
+	got := toastEnv([]string{"PATH=/bin", "wsl_notify_send_toast_xml=old", envAppID + "=old"}, "<toast/>", "Ubuntu")
+	want := []string{"PATH=/bin", envToastXML + "=<toast/>", envAppID + "=Ubuntu"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("toastEnv() = %q, want %q", got, want)
+	}
+}
+
+func TestRunWindowsRejectsPluginOptions(t *testing.T) {
+	if code := runWindows([]string{"--install-opencode-plugin"}); code != 2 {
+		t.Fatalf("runWindows() = %d, want 2", code)
 	}
 }

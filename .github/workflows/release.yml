@@ -46,6 +46,13 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: mise run build-windows --version "$RELEASE_TAG"
 
+      - name: Build Linux notify-send
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GOOS: linux
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-X main.Version=$RELEASE_TAG" -o notify-send .
+
       - name: Package platform assets
         shell: bash
         run: |
@@ -54,12 +61,14 @@ jobs:
           rm -rf dist
           mkdir -p dist/linux-x64 dist/windows-x64
 
-          install -m 0755 bin/notify-send dist/linux-x64/notify-send
+          install -m 0755 notify-send dist/linux-x64/notify-send
           install -m 0755 notify-send.exe dist/linux-x64/notify-send.exe
-          tar -C dist/linux-x64 -czf dist/notify-send-linux-x64.tar.gz notify-send notify-send.exe
+          cp LICENSE README.md dist/linux-x64/
+          tar -C dist/linux-x64 -czf dist/notify-send-linux-x64.tar.gz notify-send notify-send.exe LICENSE README.md
 
           install -m 0755 notify-send.exe dist/windows-x64/notify-send.exe
-          (cd dist/windows-x64 && python3 -m zipfile -c ../notify-send-windows-x64.zip notify-send.exe)
+          cp LICENSE README.md dist/windows-x64/
+          (cd dist/windows-x64 && python3 -m zipfile -c ../notify-send-windows-x64.zip notify-send.exe LICENSE README.md)
 
           (
             cd dist

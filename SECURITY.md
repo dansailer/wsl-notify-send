@@ -25,3 +25,10 @@ impact, steps to reproduce, and the `notify-send --version` output.
 - The only registry change is the app name registration under
   `HKCU\Software\Classes\AppUserModelId`, which Windows needs to show
   unpackaged apps in the notification centre.
+- The OpenCode plugin is embedded in the binary. `--install-opencode-plugin`
+  writes it atomically with mode `0644` and refuses to overwrite a file that
+  differs from the bundled plugin unless `--force` is given.
+  `--uninstall-opencode-plugin` removes the file only if it matches the bundled
+  plugin.
+- Release assets are built in GitHub Actions and carry build provenance
+  attestations.

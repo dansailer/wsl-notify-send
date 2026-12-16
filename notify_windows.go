@@ -61,13 +61,27 @@ func powershellPath() string {
 
 var runToastScript = func(appID, xml string) error {
 	cmd := exec.Command(powershellPath(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", toastScript)
-	cmd.Env = append(os.Environ(), envToastXML+"="+xml, envAppID+"="+appID)
+	cmd.Env = toastEnv(os.Environ(), xml, appID)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("powershell: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+// toastEnv returns environ with the payload variables set. Existing entries
+// with the same names are dropped, because Windows uses the first occurrence.
+func toastEnv(environ []string, xml, appID string) []string {
+	env := make([]string, 0, len(environ)+2)
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.EqualFold(name, envToastXML) || strings.EqualFold(name, envAppID) {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, envToastXML+"="+xml, envAppID+"="+appID)
 }
 
 // registrySafeAppID replaces characters that cannot appear in a registry key
@@ -103,4 +117,14 @@ func sendWindowsNotification(request notificationRequest) error {
 		time.Sleep(200 * time.Millisecond)
 	}
 	return nil
+}
+
+// runWindows handles the plugin options (which must run on the Linux side)
+// and otherwise shows the toast.
+func runWindows(args []string) int {
+	if action, _, _ := parsePluginCommand(args); action != pluginNone {
+		fmt.Fprintln(os.Stderr, "notify-send: run the OpenCode plugin options in WSL with notify-send, not with notify-send.exe")
+		return 2
+	}
+	return run(args, os.Stdout, os.Stderr)
 }

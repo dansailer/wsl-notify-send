@@ -203,6 +203,10 @@ func TestRunWritesNotificationIDToFD(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("run() exit code = %d", code)
 	}
+	// The process would close its descriptors on exit; simulate that here.
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	payload, err := io.ReadAll(reader)
 	if err != nil {
