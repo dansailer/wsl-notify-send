@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -61,7 +62,7 @@ func TestOpencodePluginInstallUninstall(t *testing.T) {
 		t.Fatalf("installed file: %v", err)
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o644 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o644) {
 		t.Fatalf("installed mode: %v %v", info.Mode(), err)
 	}
 
@@ -104,6 +105,7 @@ func TestOpencodePluginInstallUninstall(t *testing.T) {
 func TestOpencodePluginPathFallsBackToHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows home directory
 	t.Setenv("XDG_CONFIG_HOME", "relative/ignored")
 	got, err := opencodePluginPath()
 	want := filepath.Join(home, ".config", "opencode", "plugins", "wsl-notify-send.js")
