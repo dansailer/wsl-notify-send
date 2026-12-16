@@ -13,7 +13,7 @@ func TestStageIconCopiesFileToTemp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	staged, cleanup, err := stageIcon(source)
+	staged, _, cleanup, err := stageIcon(source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestStageIconCopiesFileToTemp(t *testing.T) {
 }
 
 func TestStageIconPreservesStockName(t *testing.T) {
-	staged, cleanup, err := stageIcon("warning")
+	staged, _, cleanup, err := stageIcon("warning")
 	if err != nil {
 		t.Fatal(err)
 	}

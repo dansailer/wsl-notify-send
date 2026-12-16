@@ -6,3 +6,6 @@ notify-send.exe
 go.work
 .idea/
 .vscode/
+notify-send.test.exe
+notify-send.test.exe
+/wsl-notify-send

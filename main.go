@@ -93,6 +93,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if request.AppIcon != "" && request.Icon == "" {
 		request.Icon = request.AppIcon
 	}
+	if strings.TrimSpace(request.AppName) == "" {
+		request.AppName = defaultAppName()
+	}
 	if len(request.Actions) > 0 {
 		request.Wait = true
 	}
@@ -125,7 +128,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 func parseOptions(args []string) (options, []string, error) {
 	opts := options{
 		notificationRequest: notificationRequest{
-			AppName:           "notify-send",
 			Urgency:           "normal",
 			ExpireTime:        -1,
 			IDFD:              -1,

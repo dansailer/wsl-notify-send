@@ -1,62 +1,151 @@
+# Tools and tasks for wsl-notify-send. mise install sets up the pinned tools,
+# mise tasks lists the tasks, mise run <task> runs one. CI runs the same tasks.
+
+[settings]
+lockfile = true
+# Go comes from the toolchain line in go.mod (the go line is only the minimum).
+idiomatic_version_file_enable_tools = ["go"]
+
+[env]
+# Always run the Go that mise selected; never let go download another toolchain.
+GOTOOLCHAIN = "local"
+
 [tools]
-go = "1.26.8"
-ghalint = "1.5.6"
-golangci-lint = "2.13.2"
+"aqua:golangci/golangci-lint" = "2.16.0"
+"aqua:koalaman/shellcheck" = "0.12.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
+jactionlint = "2.7.2"
 lefthook = "2.1.12"
 
-[tasks.fmt]
-description = "Format Go source files"
-run = "go fmt ./..."
-
-[tasks.test]
-description = "Run Go tests"
-run = "go test -mod=readonly ./..."
-
-[tasks.deps-check]
-description = "Verify Go module metadata and checksums"
-run = ["go mod verify", "go mod tidy -diff"]
-
-[tasks.vet]
-description = "Run go vet"
-run = "go vet ./..."
-
-[tasks.lint]
-description = "Run the Go linter"
-run = "golangci-lint run"
-
-[tasks.actions-lint]
-description = "Lint GitHub Actions workflows"
-run = "ghalint run"
-
-[tasks.fmt-check]
-description = "Check Go formatting without changing files"
-run = 'test -z "$(gofmt -l .)"'
-
-[tasks.quality]
-description = "Run non-test quality checks"
-run = [
-  { tasks = ["fmt-check", "deps-check", "vet", "lint", "actions-lint"] },
-]
-
-[tasks.check]
-description = "Format and run all quality checks"
-run = [
-  { task = "fmt" },
-  { tasks = ["deps-check", "vet", "test", "lint", "actions-lint"] },
-]
-
 [tasks.build-windows]
-description = "Build the Windows notification backend"
+description = "Build the Windows notification backend (notify-send.exe)"
 usage = '''
 flag "--version <version>" default="dev" help="version embedded in the executable"
 '''
-env = { GOOS = "windows", GOARCH = "amd64" }
-run = 'go build -ldflags "-X main.Version=${usage_version?}" -o notify-send.exe .'
-run_windows = 'go build -ldflags "-X main.Version=%usage_version%" -o notify-send.exe .'
+env = { GOOS = "windows", GOARCH = "amd64", CGO_ENABLED = "0" }
+run = 'go build -trimpath -ldflags "-X main.Version=${usage_version?}" -o notify-send.exe .'
+run_windows = 'go build -trimpath -ldflags "-X main.Version=%usage_version%" -o notify-send.exe .'
+
+[tasks.build-all]
+description = "Build for Linux and cross-compile the Windows backend (amd64 and arm64)"
+run = [
+  "go build -trimpath ./...",
+  "env GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o notify-send.exe .",
+  "env GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o /dev/null .",
+]
+
+[tasks.test]
+description = "Run the Go tests with the race detector"
+run = "go test -race -count=1 ./..."
+
+[tasks.test-windows]
+description = "Compile the Windows tests and run them when Wine is installed"
+shell = "bash -c"
+run = '''
+set -euo pipefail
+GOOS=windows GOARCH=amd64 go test -c -o notify-send.test.exe .
+if command -v wine >/dev/null 2>&1 && [[ "$(go env GOHOSTOS)" != "windows" ]]; then
+  wine ./notify-send.test.exe -test.count=1
+else
+  echo "wine not found; Windows tests compiled only"
+fi
+'''
+run_windows = "go test -race -count=1 ./..."
+
+[tasks.test-wrapper]
+description = "Test the WSL notify-send wrapper"
+run = "bash tests/wrapper_test.sh"
+
+[tasks.deps-check]
+description = "Verify Go module checksums and that go.mod/go.sum are tidy"
+run = ["go mod verify", "go mod tidy -diff"]
+
+[tasks.fmt-check]
+description = "Check Go formatting without changing files"
+run = 'test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }'
+
+[tasks.fmt]
+description = "Format Go source files"
+run = "gofmt -w ."
+
+[tasks.lint]
+description = "Formatting check, go vet (Linux and Windows) and golangci-lint"
+run = [
+  { task = "fmt-check" },
+  "go vet ./...",
+  "env GOOS=windows go vet ./...",
+  "golangci-lint run ./...",
+]
+
+[tasks.shellcheck]
+description = "Check the WSL wrapper and its tests with shellcheck"
+run = "shellcheck --severity=warning bin/notify-send tests/wrapper_test.sh"
+
+[tasks.lint-actions]
+description = "Lint and security-audit GitHub Actions workflows and Dependabot config with jactionlint (runs shellcheck on scripts)"
+run = "jactionlint"
+
+[tasks.lint-actions-online]
+description = "jactionlint with the online checks (impostor commits, known-vulnerable or archived actions, version comments). Uses GITHUB_TOKEN or GH_TOKEN when set"
+run = "jactionlint --online=strict --strict-exit"
+
+[tasks.vulncheck]
+description = "Scan code and dependencies for known vulnerabilities (govulncheck)"
+run = "govulncheck ./..."
+
+[tasks.check]
+description = "Run every local check"
+run = [
+  { task = "deps-check" },
+  { task = "lint" },
+  { task = "shellcheck" },
+  { task = "lint-actions" },
+  { task = "vulncheck" },
+  { task = "build-all" },
+  { task = "test" },
+  { task = "test-windows" },
+  { task = "test-wrapper" },
+]
+
+[tasks.test-notification]
+description = "Build and send a mise-style WSL notification without installing"
+depends = ["build-windows"]
+shell = "bash -c"
+run = '''
+set -euo pipefail
+WSL_NOTIFY_SEND_EXE="{{ config_root }}/notify-send.exe" \
+  "{{ config_root }}/bin/notify-send" \
+  --app-name mise \
+  --urgency normal \
+  -- "Test notification" "WSLInterop is working"
+'''
+
+[tasks.install-wsl]
+description = "Install the notify-send wrapper in the user PATH"
+shell = "bash -c"
+run = '''
+set -euo pipefail
+mkdir -p "$HOME/.local/bin"
+cp "{{ config_root }}/bin/notify-send" "$HOME/.local/bin/notify-send"
+chmod +x "$HOME/.local/bin/notify-send"
+'''
+
+[tasks.install-hooks]
+description = "Install Lefthook Git hooks"
+run = "lefthook install"
+
+[tasks.tidy]
+description = "Tidy Go module dependencies"
+run = "go mod tidy"
+
+[tasks.clean]
+description = "Remove build and test artifacts"
+run = "go clean; rm -f notify-send.exe notify-send.test.exe"
+run_windows = "go clean && if exist notify-send.exe del /q notify-send.exe && if exist notify-send.test.exe del /q notify-send.test.exe"
 
 [tasks.release]
 description = "Create and publish a GitHub release"
-depends = ["test", "quality", "test-wrapper"]
+depends = ["check"]
 confirm = "Create and publish a new GitHub release?"
 usage = '''
 arg "<version>" help="release version without the leading v (for example, 1.2.3)"
@@ -87,45 +176,3 @@ gh release create "v${version}" \
   --generate-notes \
   --fail-on-no-commits
 '''
-
-[tasks.test-wrapper]
-description = "Test the WSL notification wrapper"
-shell = "bash -c"
-run = 'bash "{{ config_root }}/tests/wrapper_test.sh"'
-
-[tasks.test-notification]
-description = "Build and send a mise-style WSL notification without installing"
-depends = ["build-windows"]
-shell = "bash -c"
-run = '''
-set -euo pipefail
-WSL_NOTIFY_SEND_EXE="{{ config_root }}/notify-send.exe" \
-  "{{ config_root }}/bin/notify-send" \
-  --app-name notify-send \
-  --urgency normal \
-  --icon "{{ config_root }}/assets/speech-bubble.png" \
-  -- "Test notification" "WSLInterop is working"
-'''
-
-[tasks.install-wsl]
-description = "Install the notify-send wrapper in the user PATH"
-shell = "bash -c"
-run = '''
-set -euo pipefail
-mkdir -p "$HOME/.local/bin"
-cp "{{ config_root }}/bin/notify-send" "$HOME/.local/bin/notify-send"
-chmod +x "$HOME/.local/bin/notify-send"
-'''
-
-[tasks.install-hooks]
-description = "Install Lefthook Git hooks"
-run = "lefthook install"
-
-[tasks.tidy]
-description = "Tidy Go module dependencies"
-run = "go mod tidy"
-
-[tasks.clean]
-description = "Remove build and smoke-test artifacts"
-run = "go clean; rm -f notify-send.exe"
-run_windows = "go clean && if exist notify-send.exe del /q notify-send.exe"
