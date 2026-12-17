@@ -114,3 +114,15 @@ func TestHandleFocusURI(t *testing.T) {
 		t.Fatalf("debug output = %q", stderr.String())
 	}
 }
+
+func TestWindowWithTitle(t *testing.T) {
+	windows := []terminalWindow{{HWND: 1, Title: "bash"}, {HWND: 2, Title: "opencode · api [3F5F2596]"}, {HWND: 3, Title: "opencode · web [3f5f2596]"}}
+	for title, want := range map[string]uintptr{"3f5f2596": 2, "WEB": 3, "bash": 1, "missing": 0, "": 0} {
+		if got := windowWithTitle(windows, title); got != want {
+			t.Errorf("windowWithTitle(%q) = %d, want %d", title, got, want)
+		}
+	}
+	if windowWithTitle(nil, "x") != 0 {
+		t.Error("no windows matched")
+	}
+}

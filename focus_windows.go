@@ -3,11 +3,8 @@
 package main
 
 import (
-	"context"
-	"os"
-	"os/exec"
-	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -25,6 +22,7 @@ var (
 	procGetWindowTextW             = user32.NewProc("GetWindowTextW")
 	procGetClassNameW              = user32.NewProc("GetClassNameW")
 	procFindWindowW                = user32.NewProc("FindWindowW")
+	procEnumWindows                = user32.NewProc("EnumWindows")
 	procIsWindow                   = user32.NewProc("IsWindow")
 	procIsIconic                   = user32.NewProc("IsIconic")
 	procShowWindow                 = user32.NewProc("ShowWindow")
@@ -38,10 +36,20 @@ const (
 	swRestore                      = 9
 )
 
-// call runs a Win32 function and returns its result, or 0 when the function
-// is unavailable, so the integration fails open instead of panicking.
+// win32Ready reports whether every Win32 function above is available, so the
+// integration fails open instead of panicking in LazyProc.Call.
+var win32Ready = sync.OnceValue(func() bool {
+	return findProcs(procGetForegroundWindow, procGetWindowThreadProcessID, procGetWindowTextLengthW, procGetWindowTextW,
+		procGetClassNameW, procFindWindowW, procEnumWindows, procIsWindow, procIsIconic, procShowWindow,
+		procSetForegroundWindow, procSwitchToThisWindow, procQueryFullProcessImageNameW) == nil
+})
+
+// call runs a Win32 function that takes no pointers and returns its result,
+// or 0 when the functions are unavailable. Calls with pointer arguments use
+// LazyProc.Call directly after win32Ready, so the compiler keeps the
+// pointed-to values in place during the call.
 func call(proc *syscall.LazyProc, args ...uintptr) uintptr {
-	if proc.Find() != nil {
+	if !win32Ready() {
 		return 0
 	}
 	r, _, _ := proc.Call(args...)
@@ -55,7 +63,7 @@ func foregroundWindowInfo() (foregroundWindow, bool) {
 		return foregroundWindow{}, false
 	}
 	var pid uint32
-	call(procGetWindowThreadProcessID, hwnd, uintptr(unsafe.Pointer(&pid))) //nolint:gosec // Win32 out parameter
+	_, _, _ = procGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&pid))) //nolint:gosec // Win32 out parameter
 	if pid == 0 {
 		return foregroundWindow{}, false
 	}
@@ -71,7 +79,7 @@ func processImage(pid uint32) string {
 	const bufLen = 1024
 	buf := make([]uint16, bufLen)
 	size := uint32(bufLen)
-	if call(procQueryFullProcessImageNameW, uintptr(handle), 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size))) == 0 { //nolint:gosec // Win32 buffer and size
+	if ok, _, _ := procQueryFullProcessImageNameW.Call(uintptr(handle), 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size))); ok == 0 { //nolint:gosec // Win32 buffer and size
 		return ""
 	}
 	return syscall.UTF16ToString(buf[:size])
@@ -83,7 +91,7 @@ func windowText(hwnd uintptr) string {
 		return ""
 	}
 	buf := make([]uint16, length+1)
-	n := call(procGetWindowTextW, hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))) //nolint:gosec // Win32 buffer
+	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))) //nolint:gosec // Win32 buffer
 	return syscall.UTF16ToString(buf[:n])
 }
 
@@ -95,12 +103,12 @@ func isTerminalWindow(hwnd uintptr) bool {
 		return false
 	}
 	buf := make([]uint16, 256)
-	n := call(procGetClassNameW, hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))) //nolint:gosec // Win32 buffer
+	n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))) //nolint:gosec // Win32 buffer
 	if syscall.UTF16ToString(buf[:n]) != terminalWindowClass {
 		return false
 	}
 	var pid uint32
-	call(procGetWindowThreadProcessID, hwnd, uintptr(unsafe.Pointer(&pid))) //nolint:gosec // Win32 out parameter
+	_, _, _ = procGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&pid))) //nolint:gosec // Win32 out parameter
 	return pid != 0 && strings.EqualFold(baseName(processImage(pid)), terminalProcess)
 }
 
@@ -112,7 +120,10 @@ func findTerminalWindow() uintptr {
 	if err != nil {
 		return 0
 	}
-	hwnd := call(procFindWindowW, uintptr(unsafe.Pointer(class)), 0) //nolint:gosec // Win32 string argument
+	if !win32Ready() {
+		return 0
+	}
+	hwnd, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(class)), 0) //nolint:gosec // Win32 string argument
 	if !isTerminalWindow(hwnd) {
 		return 0
 	}
@@ -135,49 +146,70 @@ func activateWindow(hwnd uintptr) bool {
 	return true
 }
 
-// selectTabScript selects the first Windows Terminal tab whose title contains
-// $env:WSL_NOTIFY_SEND_FOCUS_TITLE (ignoring case) through UI Automation and
-// prints the handle of its window. The title is only ever read from the
-// environment, never placed in the script text.
-const selectTabScript = `$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$title = $env:WSL_NOTIFY_SEND_FOCUS_TITLE
-if (-not $title) { exit 1 }
-$A = [System.Windows.Automation.AutomationElement]
-$windows = $A::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,
-  (New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, 'CASCADIA_HOSTING_WINDOW_CLASS')))
-$isTab = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
-foreach ($window in $windows) {
-  foreach ($tab in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isTab)) {
-    if ($tab.Current.Name.IndexOf($title, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-      $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-      [Console]::Out.Write($window.Current.NativeWindowHandle)
-      exit 0
-    }
-  }
-}
-exit 1
-`
-
-const envFocusTitle = "WSL_NOTIFY_SEND_FOCUS_TITLE"
+// uiaTimeout bounds the UI Automation search, which waits on Windows
+// Terminal and could stall if it hangs; the click then falls back to
+// focusing the most recent window.
+const uiaTimeout = 5 * time.Second
 
 // selectTerminalTab selects the matching tab and returns its window, or 0.
+// The fast path needs only Win32 calls: when the tab is already the selected
+// tab of some Windows Terminal window, that window's title matches. Only
+// otherwise does it ask UI Automation to select the tab.
 func selectTerminalTab(title string) uintptr {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, powershellPath(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", selectTabScript) //nolint:gosec // fixed script; the title is passed in the environment
-	cmd.Env = withEnv(os.Environ(), map[string]string{envFocusTitle: title})
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	out, err := cmd.Output()
-	if err != nil {
-		return 0
+	windows := listTerminalWindows()
+	if hwnd := windowWithTitle(windows, title); hwnd != 0 {
+		return hwnd
 	}
-	hwnd, err := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
-	if err != nil || !isTerminalWindow(uintptr(hwnd)) {
-		return 0
+	handles := make([]uintptr, len(windows))
+	for i, w := range windows {
+		handles[i] = w.HWND
 	}
-	return uintptr(hwnd)
+	result := make(chan uintptr, 1)
+	go func() { result <- selectTabWithUIA(handles, title) }()
+	select {
+	case hwnd := <-result:
+		if isTerminalWindow(hwnd) {
+			return hwnd
+		}
+	case <-time.After(uiaTimeout):
+	}
+	return 0
+}
+
+// enumWindows state. EnumWindows calls back synchronously on the calling
+// thread; the callback is created once because Windows callbacks made with
+// syscall.NewCallback are never freed.
+var (
+	enumMu       sync.Mutex
+	enumFound    []uintptr
+	enumCallback = sync.OnceValue(func() uintptr {
+		return syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
+			enumFound = append(enumFound, hwnd)
+			return 1 // continue
+		})
+	})
+)
+
+// listTerminalWindows returns the top-level Windows Terminal windows in Z
+// order (topmost first) with their titles.
+func listTerminalWindows() []terminalWindow {
+	if !win32Ready() {
+		return nil
+	}
+	enumMu.Lock()
+	enumFound = nil
+	_, _, _ = procEnumWindows.Call(enumCallback(), 0)
+	found := enumFound
+	enumFound = nil
+	enumMu.Unlock()
+
+	var windows []terminalWindow
+	for _, hwnd := range found {
+		if isTerminalWindow(hwnd) {
+			windows = append(windows, terminalWindow{HWND: hwnd, Title: windowText(hwnd)})
+		}
+	}
+	return windows
 }
 
 var terminalWindows = windowActions{

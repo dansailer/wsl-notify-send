@@ -28,7 +28,34 @@ func suppressedByFocus(fg foregroundWindow, match string) bool {
 	if !strings.EqualFold(baseName(fg.Process), terminalProcess) {
 		return false
 	}
-	return match == "" || strings.Contains(strings.ToLower(fg.Title), strings.ToLower(match))
+	return match == "" || containsFold(fg.Title, match)
+}
+
+// containsFold reports whether s contains sub, ignoring case.
+func containsFold(s, sub string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
+}
+
+// terminalWindow is a top-level Windows Terminal window. Its title is the
+// title of its selected tab.
+type terminalWindow struct {
+	HWND  uintptr
+	Title string
+}
+
+// windowWithTitle returns the first window whose title contains title,
+// ignoring case, or 0. A match means the wanted tab is already the selected
+// tab of that window, so it only needs to be brought to the front.
+func windowWithTitle(windows []terminalWindow, title string) uintptr {
+	if title == "" {
+		return 0
+	}
+	for _, w := range windows {
+		if containsFold(w.Title, title) {
+			return w.HWND
+		}
+	}
+	return 0
 }
 
 // baseName returns the last element of a Windows or slash-separated path.

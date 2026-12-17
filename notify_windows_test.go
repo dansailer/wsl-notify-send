@@ -6,9 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -20,9 +18,9 @@ type pushedToast struct {
 
 func replaceToastRunner(t *testing.T, run func(appID, xml, protocol string) error) {
 	t.Helper()
-	original := runToastScript
-	runToastScript = run
-	t.Cleanup(func() { runToastScript = original })
+	original := showToast
+	showToast = run
+	t.Cleanup(func() { showToast = original })
 }
 
 func isolateIconCache(t *testing.T) {
@@ -176,14 +174,6 @@ func TestRegistrySafeAppID(t *testing.T) {
 	}
 }
 
-func TestWithEnvOverridesExistingVariables(t *testing.T) {
-	got := withEnv([]string{"PATH=/bin", "wsl_notify_send_toast_xml=old", envAppID + "=old"}, map[string]string{envToastXML: "<toast/>", envAppID: "Ubuntu"})
-	want := []string{"PATH=/bin", envAppID + "=Ubuntu", envToastXML + "=<toast/>"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("withEnv() = %q, want %q", got, want)
-	}
-}
-
 func TestSendWindowsNotificationFocusOnClick(t *testing.T) {
 	isolateIconCache(t)
 	var xml, protocol string
@@ -242,17 +232,6 @@ func TestWin32HelpersFailOpen(t *testing.T) {
 	}
 	if hwnd := findTerminalWindow(); hwnd != 0 && !isTerminalWindow(hwnd) {
 		t.Fatalf("findTerminalWindow returned a non-terminal window %d", hwnd)
-	}
-}
-
-func TestPowerShellScriptsParse(t *testing.T) {
-	const check = `$errors = $null; [System.Management.Automation.Language.Parser]::ParseInput($env:SCRIPT_TO_CHECK, [ref]$null, [ref]$errors) | Out-Null; if ($errors) { $errors | ForEach-Object { $_.Message }; exit 1 }`
-	for name, script := range map[string]string{"toast": toastScript, "select tab": selectTabScript} {
-		cmd := exec.Command(powershellPath(), "-NoProfile", "-NonInteractive", "-Command", check)
-		cmd.Env = withEnv(os.Environ(), map[string]string{"SCRIPT_TO_CHECK": script})
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Errorf("%s script: %v: %s", name, err, out)
-		}
 	}
 }
 

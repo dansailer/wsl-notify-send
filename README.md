@@ -51,11 +51,10 @@ Then restart OpenCode.
 
 `notify-send` in WSL is a small Linux program. It converts WSL icon paths to
 Windows paths, adds the default app name when none is given, and starts
-`notify-send.exe` through WSL interop. `notify-send.exe` builds the toast XML
-and shows it with Windows PowerShell 5.1, which ships with Windows and can call
-the Windows toast API. The text, app name and icon path are passed to
-PowerShell through environment variables, never on its command line, and XML
-characters are escaped. The Linux `notify-send` adds the
+`notify-send.exe` through WSL interop. `notify-send.exe` builds the toast XML,
+escaping XML characters, and shows it by calling the Windows toast API (WinRT)
+directly, so no PowerShell or other helper process starts and a toast appears
+in milliseconds. The Linux `notify-send` adds the
 `WSL_NOTIFY_SEND_*` variables that are set to `WSLENV`, so they reach
 `notify-send.exe`.
 
@@ -198,8 +197,10 @@ while that tab is selected.
 rights; it is rewritten only when the path of `notify-send.exe` changes) and
 gives the toast the launch URI `wsl-notify-send://focus?title=<match title>`.
 A click runs `notify-send.exe --handle-uri <uri>` through
-`conhost.exe --headless`, so no console window opens. It selects the tab with
-Windows UI Automation, then restores and focuses its window; without a
+`conhost.exe --headless`, so no console window opens. When the tab is already
+the selected tab of a Windows Terminal window, it only focuses that window;
+otherwise it selects the tab with Windows UI Automation (called natively, in
+well under a second), then restores and focuses its window; without a
 matching tab it focuses the most recent Windows Terminal window, and without
 Windows Terminal it does nothing. The handler accepts only that URI shape and
 only focuses Windows Terminal, so other programs opening such a link cannot

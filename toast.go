@@ -7,8 +7,7 @@ import (
 )
 
 // maxToastText is the longest title or body sent to Windows. Toasts show only
-// a few lines, and Windows limits the size of a process environment block,
-// which carries the payload to PowerShell.
+// a few lines, so longer text only costs time.
 const maxToastText = 1024
 
 // toast is the content of one Windows toast.
