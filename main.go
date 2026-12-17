@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -298,15 +297,20 @@ func newNotificationID() int {
 }
 
 func writeNotificationID(fd, id int) error {
-	file := os.NewFile(uintptr(fd), "notification-id")
-	if file == nil {
-		return fmt.Errorf("invalid file descriptor %d", fd)
+	// The descriptor belongs to the caller, so it is written through the raw
+	// handle and never closed here.
+	buf := []byte(strconv.Itoa(id) + "\n")
+	for len(buf) > 0 {
+		n, err := writeFD(fd, buf)
+		if err != nil {
+			return err
+		}
+		if n <= 0 {
+			return io.ErrShortWrite
+		}
+		buf = buf[n:]
 	}
-	// The descriptor belongs to the caller, so it is not closed here, and the
-	// finalizer must not close it later either.
-	runtime.SetFinalizer(file, nil)
-	_, err := fmt.Fprintf(file, "%d\n", id)
-	return err
+	return nil
 }
 
 func printUsage(w io.Writer) {
