@@ -34,14 +34,30 @@ function oneLine(value) {
   return text.length > MAX_LINE ? text.slice(0, MAX_LINE - 1) + "…" : text
 }
 
+// plainLine removes Markdown from one line: leading heading, quote and list
+// markers, paired emphasis and inline code. Lone "*", "_" and "`" (as in
+// snake_case or focus_windows.go) stay.
+function plainLine(line) {
+  return line
+    .replace(/^[\s#>*_\-=+]*$/, "") // blank lines and rules such as ---
+    .replace(/^(?:\s*(?:#{1,6}|>|[-*+]|\d+[.)])(?:\s+|$))+/, "")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
+    .replace(/(^|[^\w*])([*_])(?=\S)(.+?)(?<=\S)\2(?![\w*])/g, "$1$3")
+    .trim()
+}
+
 // firstLine returns the first non-empty line of a reply, without Markdown markers.
 function firstLine(text) {
-  const line = String(text ?? "")
-    .split("\n")
-    .map((l) => l.replace(/^[\s#>*\-]+|[*_`]+/g, "").trim())
-    .find(Boolean)
-  return oneLine(line)
+  return oneLine(String(text ?? "").split("\n").map(plainLine).find(Boolean))
 }
+
+// escapeBody protects backslashes, because notify-send reads backslash
+// escapes such as \n in the body (as libnotify does).
+const escapeBody = (text) => String(text ?? "").replaceAll("\\", "\\\\")
+
+// MAX_SESSIONS bounds the per-session state kept by a long-running server.
+const MAX_SESSIONS = 200
 
 // terminalSetup works out the Windows Terminal tab title and the text that
 // identifies the tab. Outside Windows Terminal both are empty.
@@ -95,7 +111,7 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
       if (!isOff(env.WSL_NOTIFY_SEND_OPENCODE_FOCUS_ON_CLICK)) args.push("--focus-on-click")
       if (terminal.match) args.push("--match-title", terminal.match)
     }
-    args.push("--", oneLine(summary), body ?? "")
+    args.push("--", oneLine(summary), escapeBody(body))
     try {
       const child = spawn("notify-send", args, { stdio: "ignore", detached: true })
       // A missing notify-send must never break OpenCode.
@@ -106,10 +122,16 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
 
   // Per session: title, whether it is a subagent (child) session, whether a
   // task is running, what that task did last, and whether it failed or was aborted.
+  // The oldest idle sessions are forgotten once there are more than MAX_SESSIONS.
   const sessions = new Map()
   const session = (id) => {
     let s = sessions.get(id)
-    if (!s) sessions.set(id, (s = { title: "", child: false, busy: false, reply: "", step: "", error: "", aborted: false, failed: false, assistants: new Set() }))
+    if (s) return s
+    sessions.set(id, (s = { title: "", child: false, busy: false, reply: "", step: "", error: "", aborted: false, failed: false, assistants: new Set() }))
+    for (const [old, state] of sessions) {
+      if (sessions.size <= MAX_SESSIONS) break
+      if (!state.busy && old !== id) sessions.delete(old)
+    }
     return s
   }
   const remember = (info) => {
@@ -144,7 +166,7 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
       case "permission.asked":
       case "permission.updated": { // name used before OpenCode v1.3
         const patterns = [].concat(p.patterns ?? p.pattern ?? []).filter(Boolean)
-        notify("OpenCode needs permission", oneLine([p.permission ?? p.type, patterns.join(", ")].filter(Boolean).join(": ")), "critical")
+        notify("OpenCode needs permission", oneLine([p.permission ?? p.type ?? p.title, patterns.join(", ")].filter(Boolean).join(": ")), "critical")
         break
       }
       case "question.asked": {
@@ -226,5 +248,3 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
     },
   }
 }
-
-export default WslNotifySend

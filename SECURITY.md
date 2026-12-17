@@ -36,7 +36,7 @@ impact, steps to reproduce, and the `notify-send --version` output.
   with Win32 calls; nothing is stored or sent anywhere.
 - The OpenCode plugins are embedded in the binary. `--install-opencode-plugin`
   and `--install-opencode-v1-plugin`
-  write it atomically with mode `0644` and refuse to overwrite a file that
+  write them atomically with mode `0644` and refuse to overwrite a file that
   differs from the bundled plugin unless `--force` is given.
   `--uninstall-opencode-plugin` and `--uninstall-opencode-v1-plugin` remove the
   file only if it matches the bundled plugin.

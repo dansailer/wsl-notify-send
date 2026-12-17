@@ -107,8 +107,11 @@ one for the version you run:
 The V2 plugin goes to `$XDG_CONFIG_HOME/opencode/plugins/`, the v1 plugin to
 `$XDG_CONFIG_HOME/opencode/plugin/` (or `~/.config/opencode/...` when
 `XDG_CONFIG_HOME` is not set). OpenCode loads both directories, so remove the
-other plugin if you switch versions. These options are long-only and not part
-of libnotify's interface, so they never collide with a notification:
+other plugin if you switch versions. Installing either bundled plugin warns
+when the other bundled plugin is also installed; use the matching
+`--uninstall-opencode[-v1]-plugin` option to remove it. These options are
+long-only and not part of libnotify's interface, so they never collide with a
+notification:
 `notify-send install` still shows a toast titled "install". They print what
 they did and exit without showing a toast. Run them in WSL, where OpenCode
 runs; `notify-send.exe` rejects them.

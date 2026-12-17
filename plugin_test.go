@@ -11,12 +11,11 @@ import (
 
 func pluginCommand(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	_, action, force, extra := parsePluginCommand(args)
+	target, action, force, extra := parsePluginCommand(args)
 	if action == pluginNone {
 		t.Fatalf("parsePluginCommand(%q) found no plugin command", args)
 	}
 	var stdout, stderr bytes.Buffer
-	target, _, _, _ := parsePluginCommand(args)
 	code := runPluginCommand(target, action, force, extra, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
@@ -127,6 +126,9 @@ func TestPluginCommandRejectsInvalidCombinations(t *testing.T) {
 			t.Errorf("%q: code %d, want 2", args, code)
 		}
 	}
+	if code, _, errOut := pluginCommand(t, "--install-opencode-plugin", "--install-opencode-v1-plugin"); code != 2 || !strings.Contains(errOut, "--print-opencode-v1-plugin") || !strings.Contains(errOut, "--print-opencode-plugin") {
+		t.Fatalf("mixed plugin versions: code %d, stderr %q, want both option sets", code, errOut)
+	}
 }
 
 func TestParseOpencodeV1PluginCommand(t *testing.T) {
@@ -165,7 +167,7 @@ func TestOpencodeV1PluginInstallUninstall(t *testing.T) {
 	if code, out, _ := pluginCommand(t, "--print-opencode-v1-plugin"); code != 0 || out != string(opencodeV1Plugin) {
 		t.Fatalf("print: code %d, output matches bundled v1 plugin: %v", code, out == string(opencodeV1Plugin))
 	}
-	if bytes.Equal(opencodeV1Plugin, opencodePlugin) || !bytes.Contains(opencodeV1Plugin, []byte("export const WslNotifySend")) {
+	if bytes.Equal(opencodeV1Plugin, opencodePlugin) || !bytes.Contains(opencodeV1Plugin, []byte("export const WslNotifySend")) || bytes.Contains(opencodeV1Plugin, []byte("export default")) {
 		t.Fatal("embedded v1 plugin is not the v1 plugin")
 	}
 
@@ -210,7 +212,7 @@ func TestOpencodeV1PluginInstallUninstall(t *testing.T) {
 	}
 
 	// Installing the V2 plugin leaves the v1 plugin alone.
-	if code, _, errOut := pluginCommand(t, "--install-opencode-plugin"); code != 0 {
+	if code, out, errOut := pluginCommand(t, "--install-opencode-plugin"); code != 0 || !strings.Contains(out, "Warning: OpenCode v1 plugin is also installed at "+path) {
 		t.Fatalf("V2 install: code %d: %s", code, errOut)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, opencodeV1Plugin) {
@@ -246,13 +248,53 @@ func TestOpencodeV1PluginRejectsInvalidCombinations(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--install-opencode-v1-plugin", "Title"}, "--install-opencode-v1-plugin, --uninstall-opencode-v1-plugin and --print-opencode-v1-plugin) must be used alone"},
+		{[]string{"--install-opencode-v1-plugin", "Title"}, "--install-opencode-v1-plugin"},
 		{[]string{"--print-opencode-v1-plugin", "--force"}, "--force cannot be combined with --print-opencode-v1-plugin"},
 		{[]string{"--uninstall-opencode-v1-plugin", "--force"}, "--force only applies to --install-opencode-v1-plugin"},
 		{[]string{"--install-opencode-v1-plugin", "--install-opencode-plugin"}, "must be used alone"},
 	} {
 		if code, _, errOut := pluginCommand(t, tt.args...); code != 2 || !strings.Contains(errOut, tt.want) {
 			t.Errorf("%q: code %d, stderr %q, want 2 and %q", tt.args, code, errOut, tt.want)
+		}
+	}
+}
+
+func TestPluginInstallWarnsOnlyForOtherBundledPlugin(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	v1Path := filepath.Join(config, "opencode", "plugin", opencodePluginFile)
+	v2Path := filepath.Join(config, "opencode", "plugins", opencodePluginFile)
+	if err := os.MkdirAll(filepath.Dir(v2Path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v2Path, opencodePlugin, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, out, errOut := pluginCommand(t, "--install-opencode-v1-plugin"); code != 0 || !strings.Contains(out, "Warning: OpenCode plugin is also installed at "+v2Path) {
+		t.Fatalf("install with bundled V2 plugin: code %d, out %q, stderr %q", code, out, errOut)
+	}
+
+	if err := os.WriteFile(v2Path, []byte("custom plugin"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := pluginCommand(t, "--install-opencode-v1-plugin"); code != 0 || strings.Contains(out, "Warning:") {
+		t.Fatalf("install with custom V2 plugin: code %d, out %q, stderr %q", code, out, errOut)
+	}
+	if _, err := os.Stat(v1Path); err != nil {
+		t.Fatalf("v1 plugin was not installed: %v", err)
+	}
+}
+
+func TestUsageListsBothPluginOptionSets(t *testing.T) {
+	var stdout bytes.Buffer
+	printUsage(&stdout)
+	for _, option := range []string{
+		"--install-opencode-plugin", "--uninstall-opencode-plugin", "--print-opencode-plugin",
+		"--install-opencode-v1-plugin", "--uninstall-opencode-v1-plugin", "--print-opencode-v1-plugin",
+	} {
+		if !strings.Contains(stdout.String(), option) {
+			t.Errorf("usage misses %s", option)
 		}
 	}
 }

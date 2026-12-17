@@ -35,8 +35,8 @@ func (t opencodePluginTarget) option(verb string) string {
 }
 
 var (
-	opencodeV2 = opencodePluginTarget{label: "OpenCode", dir: "plugins"}
-	opencodeV1 = opencodePluginTarget{label: "OpenCode v1", suffix: "-v1", dir: "plugin"}
+	opencodeV2 = opencodePluginTarget{label: "OpenCode", dir: "plugins", content: opencodePlugin}
+	opencodeV1 = opencodePluginTarget{label: "OpenCode v1", suffix: "-v1", dir: "plugin", content: opencodeV1Plugin}
 )
 
 type pluginAction int
@@ -90,10 +90,6 @@ func parsePluginCommand(args []string) (target opencodePluginTarget, action plug
 		// --force alone is not a plugin command; let normal parsing reject it.
 		return opencodeV2, pluginNone, false, false
 	}
-	target.content = opencodePlugin
-	if target.suffix == opencodeV1.suffix {
-		target.content = opencodeV1Plugin
-	}
 	return target, action, force, extra
 }
 
@@ -115,7 +111,7 @@ func (t opencodePluginTarget) path() (string, error) {
 // OpenCode runs. It never shows a toast.
 func runPluginCommand(target opencodePluginTarget, action pluginAction, force, extra bool, stdout, stderr io.Writer) int {
 	if extra {
-		writeLine(stderr, "notify-send: the OpenCode plugin options ("+target.option("install")+", "+target.option("uninstall")+" and "+target.option("print")+") must be used alone (only --force may be combined)")
+		writeLine(stderr, "notify-send: OpenCode plugin options (--install-opencode-plugin, --uninstall-opencode-plugin, --print-opencode-plugin, --install-opencode-v1-plugin, --uninstall-opencode-v1-plugin and --print-opencode-v1-plugin) must be used alone (only --force may be combined)")
 		return 2
 	}
 	if action == pluginPrint {
@@ -147,6 +143,7 @@ func runPluginCommand(target opencodePluginTarget, action pluginAction, force, e
 }
 
 func installOpencodePlugin(target opencodePluginTarget, path string, force bool, stdout io.Writer) error {
+	warnIfOtherPluginInstalled(target, stdout)
 	existing, err := os.ReadFile(path) //nolint:gosec // path is the OpenCode plugin path in the user config directory
 	switch {
 	case err == nil && bytes.Equal(existing, target.content):
@@ -181,6 +178,23 @@ func installOpencodePlugin(target opencodePluginTarget, path string, force bool,
 	writef(stdout, "Installed %s plugin: %s\n", target.label, path)
 	writeLine(stdout, "Restart OpenCode to load it.")
 	return nil
+}
+
+// warnIfOtherPluginInstalled avoids silently loading both bundled plugins in
+// OpenCode versions that scan both plugin directories.
+func warnIfOtherPluginInstalled(target opencodePluginTarget, stdout io.Writer) {
+	other := opencodeV2
+	if target.suffix == opencodeV2.suffix {
+		other = opencodeV1
+	}
+	path, err := other.path()
+	if err != nil {
+		return
+	}
+	content, err := os.ReadFile(path) //nolint:gosec // path is the OpenCode plugin path in the user config directory
+	if err == nil && bytes.Equal(content, other.content) {
+		writef(stdout, "Warning: %s plugin is also installed at %s; OpenCode may load both plugins. Uninstall one version to avoid duplicate toasts or plugin load errors.\n", other.label, path)
+	}
 }
 
 // uninstallOpencodePlugin removes the plugin file only if it is the bundled

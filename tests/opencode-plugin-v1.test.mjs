@@ -9,7 +9,9 @@ import { after, beforeEach, test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 
 const module = await import("../opencode-plugin-v1.js")
-const plugin = module.default
+const plugin = module.WslNotifySend
+const pluginV1Source = readFileSync(new URL("../opencode-plugin-v1.js", import.meta.url), "utf8")
+const pluginV2Source = readFileSync(new URL("../opencode-plugin.js", import.meta.url), "utf8")
 const WT = "3f5f2596-1a2b-4c3d-9e8f-001122334455"
 const dir = mkdtempSync(join(tmpdir(), "opencode-plugin-v1-test-"))
 const calls = join(dir, "calls")
@@ -57,9 +59,17 @@ const plain = ["--app-name", "opencode", "--urgency", "critical"]
 test("plugin module shape follows the OpenCode v1 plugin API", async () => {
   assert.equal(typeof plugin, "function")
   assert.equal(module.WslNotifySend, plugin)
+  assert.equal(module.default, undefined)
+  assert.deepEqual(Object.keys(module), ["WslNotifySend"])
   const hooks = await plugin({ directory: "/work/my-project" })
   assert.equal(typeof hooks.event, "function")
   assert.equal(typeof (await plugin()), "object") // missing input never throws
+})
+
+test("shared text and terminal helpers stay in sync with the v2 plugin", () => {
+  const helpers = (source) => source.slice(source.indexOf("// oneLine collapses"), source.indexOf("// terminalSetup works out")).trim()
+  assert.ok(helpers(pluginV1Source).length > 0)
+  assert.equal(helpers(pluginV1Source), helpers(pluginV2Source))
 })
 
 test("permission request in Windows Terminal uses tab matching, skip-if-focused and click-to-focus", async () => {
@@ -74,6 +84,11 @@ test("permission request in Windows Terminal uses tab matching, skip-if-focused 
 test("legacy permission.updated is treated as a permission request", async () => {
   const [args] = await run([ev("permission.updated", { permission: "edit", pattern: "a.go" })])
   assert.equal(split(args).body, "edit: a.go")
+})
+
+test("legacy permission title is used when permission type is absent", async () => {
+  const [args] = await run([ev("permission.updated", { title: "Confirm repository access", patterns: [] })])
+  assert.equal(split(args).body, "Confirm repository access")
 })
 
 test("question reports its text", async () => {
@@ -108,6 +123,29 @@ test("finished task reports the reply and the last completed step", async () => 
   assert.deepEqual(options, ["--app-name", "opencode", "--urgency", "normal"])
   assert.equal(summary, "OpenCode finished: Fix login bug")
   assert.equal(body, "Fixed the login redirect\nLast step: bash: Run unit tests")
+})
+
+test("reply cleanup preserves identifiers and escapes body backslashes", async () => {
+  const cases = [
+    ["## Updated focus_windows.go and `snake_case_name`", "Updated focus_windows.go and snake_case_name"],
+    ["- **Done:** _all_ tests pass, 2*3=6", "Done: all tests pass, 2*3=6"],
+    [String.raw`Fixed src\new\tab.go`, String.raw`Fixed src\\new\\tab.go`],
+  ]
+  for (const [reply, expected] of cases) {
+    for (const f of readdirSync(calls)) rmSync(join(calls, f))
+    const [args] = await run([busy, assistant(), text(reply), idle])
+    assert.equal(split(args).body, expected, reply)
+  }
+})
+
+test("session state handles more than MAX_SESSIONS without losing active work", async () => {
+  const events = [busy, assistant(), text("Task survived session cleanup")]
+  for (let i = 0; i < 500; i++) {
+    events.push({ type: "session.created", properties: { info: { id: "ses_idle_" + i, title: "idle" } } })
+  }
+  events.push(idle)
+  const [args] = await run(events)
+  assert.equal(split(args).body, "Task survived session cleanup")
 })
 
 test("finished task reports the last completed todo and falls back to the project name", async () => {
