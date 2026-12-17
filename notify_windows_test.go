@@ -257,7 +257,9 @@ func TestPowerShellScriptsParse(t *testing.T) {
 }
 
 func TestRunWindowsRejectsPluginOptions(t *testing.T) {
-	if code := runWindows([]string{"--install-opencode-plugin"}); code != 2 {
-		t.Fatalf("runWindows() = %d, want 2", code)
+	for _, flag := range []string{"--install-opencode-plugin", "--install-opencode-v1-plugin", "--uninstall-opencode-v1-plugin", "--print-opencode-v1-plugin"} {
+		if code := runWindows([]string{flag}); code != 2 {
+			t.Fatalf("runWindows(%s) = %d, want 2", flag, code)
+		}
 	}
 }

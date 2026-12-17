@@ -34,10 +34,11 @@ impact, steps to reproduce, and the `notify-send --version` output.
   Automation script through an environment variable, never as script text.
 - `--skip-if-focused` reads the foreground window's process name and title
   with Win32 calls; nothing is stored or sent anywhere.
-- The OpenCode plugin is embedded in the binary. `--install-opencode-plugin`
-  writes it atomically with mode `0644` and refuses to overwrite a file that
+- The OpenCode plugins are embedded in the binary. `--install-opencode-plugin`
+  and `--install-opencode-v1-plugin`
+  write them atomically with mode `0644` and refuse to overwrite a file that
   differs from the bundled plugin unless `--force` is given.
-  `--uninstall-opencode-plugin` removes the file only if it matches the bundled
-  plugin.
+  `--uninstall-opencode-plugin` and `--uninstall-opencode-v1-plugin` remove the
+  file only if it matches the bundled plugin.
 - Release assets are built in GitHub Actions and carry build provenance
   attestations.

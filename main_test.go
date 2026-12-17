@@ -249,13 +249,12 @@ func TestRunReportsNotificationIDWriteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fd := int(writer.Fd())
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := reader.Close(); err != nil {
-		t.Fatal(err)
-	}
+	// The read end of the pipe cannot be written to, so writing the ID fails.
+	// Unlike a closed descriptor, it stays valid, so its value cannot be
+	// reused by the Go runtime on Windows.
+	fd := int(reader.Fd())
+	defer func() { _ = reader.Close() }()
+	defer func() { _ = writer.Close() }()
 
 	var stderr bytes.Buffer
 	code := run([]string{"--id-fd", strconv.Itoa(fd), "Title"}, &bytes.Buffer{}, &stderr)

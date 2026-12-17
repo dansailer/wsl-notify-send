@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -298,15 +297,20 @@ func newNotificationID() int {
 }
 
 func writeNotificationID(fd, id int) error {
-	file := os.NewFile(uintptr(fd), "notification-id")
-	if file == nil {
-		return fmt.Errorf("invalid file descriptor %d", fd)
+	// The descriptor belongs to the caller, so it is written through the raw
+	// handle and never closed here.
+	buf := []byte(strconv.Itoa(id) + "\n")
+	for len(buf) > 0 {
+		n, err := writeFD(fd, buf)
+		if err != nil {
+			return err
+		}
+		if n <= 0 {
+			return io.ErrShortWrite
+		}
+		buf = buf[n:]
 	}
-	// The descriptor belongs to the caller, so it is not closed here, and the
-	// finalizer must not close it later either.
-	runtime.SetFinalizer(file, nil)
-	_, err := fmt.Fprintf(file, "%d\n", id)
-	return err
+	return nil
 }
 
 func printUsage(w io.Writer) {
@@ -337,10 +341,13 @@ func printUsage(w io.Writer) {
 	writeLine(w, "      --match-title=TEXT     only when the focused tab's title contains TEXT")
 	writeLine(w, "      --focus-on-click       clicking the toast focuses Windows Terminal (and the matching tab)")
 	writeLine(w)
-	writeLine(w, "OpenCode plugin (WSL only, used alone):")
-	writeLine(w, "      --install-opencode-plugin [--force]")
-	writeLine(w, "      --uninstall-opencode-plugin")
-	writeLine(w, "      --print-opencode-plugin")
+	writeLine(w, "OpenCode plugins (WSL only, used alone):")
+	writeLine(w, "      --install-opencode-plugin [--force]     install the plugin for OpenCode V2")
+	writeLine(w, "      --uninstall-opencode-plugin             remove the plugin for OpenCode V2")
+	writeLine(w, "      --print-opencode-plugin                 print the plugin for OpenCode V2")
+	writeLine(w, "      --install-opencode-v1-plugin [--force]  install the plugin for OpenCode v1")
+	writeLine(w, "      --uninstall-opencode-v1-plugin          remove the plugin for OpenCode v1")
+	writeLine(w, "      --print-opencode-v1-plugin              print the plugin for OpenCode v1")
 }
 
 func writef(w io.Writer, format string, args ...any) {

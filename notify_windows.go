@@ -184,7 +184,7 @@ func runWindows(args []string) int {
 	if len(args) > 0 && args[0] == "--handle-uri" {
 		return handleFocusURI(args[1:], os.Stderr, terminalWindows, os.Getenv(envDebug) == "1")
 	}
-	if action, _, _ := parsePluginCommand(args); action != pluginNone {
+	if _, action, _, _ := parsePluginCommand(args); action != pluginNone {
 		fmt.Fprintln(os.Stderr, "notify-send: run the OpenCode plugin options in WSL with notify-send, not with notify-send.exe")
 		return 2
 	}
