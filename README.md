@@ -9,7 +9,7 @@ It is built for two uses, and works for any tool that calls `notify-send`:
 
 - **mise dotfile sync alerts.** When a sync conflict pauses syncing, mise runs
   `notify-send` ([mise conflict notifications](https://mise.jdx.dev/history.html#conflict-notifications)).
-- **OpenCode alerts.** A bundled OpenCode plugin calls `notify-send` when
+- **OpenCode alerts.** A bundled OpenCode plugin (V2 or v1) calls `notify-send` when
   OpenCode waits for your input and when a task finishes, with the step it
   completed.
 
@@ -38,10 +38,11 @@ mise dot notify          # mise's test notification
 If a distribution package installed the real `notify-send`, make sure this one
 comes first in `PATH`, for example `export PATH="$HOME/.local/bin:$PATH"`.
 
-Install the OpenCode plugin (optional):
+Install the OpenCode plugin (optional), for OpenCode V2 or v1:
 
 ```bash
-notify-send --install-opencode-plugin
+notify-send --install-opencode-plugin      # OpenCode V2
+notify-send --install-opencode-v1-plugin   # OpenCode v1
 ```
 
 Then restart OpenCode.
@@ -63,7 +64,7 @@ characters are escaped. The Linux `notify-send` adds the
 - WSL2 with interop enabled (the default)
 - Windows notifications enabled
 - mise 2026.9 or later for mise's notifications
-- OpenCode V2 for the OpenCode plugin
+- OpenCode V2 or v1 for the OpenCode plugins
 
 ## Install from source
 
@@ -94,54 +95,59 @@ only with `compatibility.allowOSC777` enabled, and other terminals may not show
 them at all. The plugin calls `notify-send` instead, so the alerts become
 Windows toasts regardless of the terminal.
 
-| Command | Effect |
+There is one plugin for OpenCode V2 and one for OpenCode v1. Install only the
+one for the version you run:
+
+| OpenCode V2 | OpenCode v1 | Effect |
+| --- | --- | --- |
+| `--install-opencode-plugin` | `--install-opencode-v1-plugin` | Installs the bundled plugin as `wsl-notify-send.js`. Running it again does nothing if the file is already up to date. If the file exists but differs, it stops unless you add `--force`. |
+| `--uninstall-opencode-plugin` | `--uninstall-opencode-v1-plugin` | Removes that file, unless it differs from the bundled plugin. |
+| `--print-opencode-plugin` | `--print-opencode-v1-plugin` | Prints the bundled plugin to standard output. |
+
+The V2 plugin goes to `$XDG_CONFIG_HOME/opencode/plugins/`, the v1 plugin to
+`$XDG_CONFIG_HOME/opencode/plugin/` (or `~/.config/opencode/...` when
+`XDG_CONFIG_HOME` is not set). OpenCode loads both directories, so remove the
+other plugin if you switch versions. These options are long-only and not part
+of libnotify's interface, so they never collide with a notification:
+`notify-send install` still shows a toast titled "install". They print what
+they did and exit without showing a toast. Run them in WSL, where OpenCode
+runs; `notify-send.exe` rejects them.
+
+Both plugins show a toast only when you are needed:
+
+| When | Toast |
 | --- | --- |
-| `notify-send --install-opencode-plugin` | Installs the bundled plugin as `wsl-notify-send.js`. Running it again does nothing if the file is already up to date. If the file exists but differs, it stops unless you add `--force`. |
-| `notify-send --uninstall-opencode-plugin` | Removes that file, unless it differs from the bundled plugin. |
-| `notify-send --print-opencode-plugin` | Prints the bundled plugin to standard output. |
+| Permission requested (`permission.asked`) | "OpenCode needs permission" with the request (critical) |
+| Question asked (V2: `form.created`, v1: `question.asked`) | "OpenCode needs your input" with the question (critical) |
+| Task finished (V2: `session.execution.succeeded`, v1: `session.status` idle) | "OpenCode finished: *session title*" with the first line of OpenCode's last reply and the last completed step, such as `Last step: bash: Run unit tests` or `Last step: Completed: Write docs` (from the todo list) |
+| Task failed (V2: `session.execution.failed`, v1: the assistant message ended with an error) | "OpenCode failed: *session title*" with the error (critical) |
 
-The plugin goes to `$XDG_CONFIG_HOME/opencode/plugins/`, or
-`~/.config/opencode/plugins/` when `XDG_CONFIG_HOME` is not set. These options
-are long-only and not part of libnotify's interface, so they never collide
-with a notification: `notify-send install` still shows a toast titled
-"install". They print what they did and exit without showing a toast. Run them
-in WSL, where OpenCode runs; `notify-send.exe` rejects them.
+Subagent sessions, interrupted or aborted tasks and every intermediate step
+stay silent. OpenCode V2 declares `session.idle` and `session.status` but does
+not emit them ([anomalyco/opencode#55358](https://github.com/anomalyco/opencode/issues/55358)),
+so the V2 plugin uses the `session.execution.*` events.
 
-The plugin shows a toast only when you are needed:
+The plugins call `notify-send --app-name opencode`, so `notify-send` must be on
+the `PATH` of the OpenCode process. Failures are ignored, so a plugin can
+never break OpenCode.
 
-| OpenCode V2 event | Toast |
-| --- | --- |
-| `permission.asked` | "OpenCode needs permission" with the request (critical) |
-| `form.created` (a question) | "OpenCode needs your input" with the form title (critical) |
-| `session.execution.succeeded` | "OpenCode finished: *session title*" with the first line of OpenCode's last reply and the last completed step, such as `Last step: bash: Run unit tests` or `Last step: Completed: Write docs` (from the todo list) |
-| `session.execution.failed` | "OpenCode failed: *session title*" with the error (critical) |
+In Windows Terminal (`WT_SESSION` is set), the plugins also:
 
-Subagent sessions, interrupted tasks and every intermediate step stay silent.
-OpenCode V2 declares `session.idle` and `session.status` but does not emit
-them ([anomalyco/opencode#55358](https://github.com/anomalyco/opencode/issues/55358)),
-so the plugin uses the `session.execution.*` events.
-
-It calls `notify-send --app-name opencode`, so `notify-send` must be on the
-`PATH` of the OpenCode process. Failures are ignored, so the plugin can never
-break OpenCode.
-
-In Windows Terminal (`WT_SESSION` is set), the plugin also:
-
-- sets the tab title to `opencode · <project> [<tag>]`, where `<tag>` is the
+- set the tab title to `opencode · <project> [<tag>]`, where `<tag>` is the
   first 8 characters of `WT_SESSION`, which is unique for each tab;
-- passes `--skip-if-focused --focus-on-click --match-title <tag>`, so there
+- pass `--skip-if-focused --focus-on-click --match-title <tag>`, so there
   is no toast while you look at that tab, and a click brings it back.
 
-OpenCode sets the tab title itself by default. To keep the plugin's title, turn
-that off in `~/.config/opencode/cli.json`:
+OpenCode sets the tab title itself by default. To keep the plugin's title,
+turn that off:
 
-```json
-{ "terminal": { "title": false } }
-```
+- OpenCode V2: set `"terminal": { "title": false }` in `~/.config/opencode/cli.json`.
+- OpenCode v1: start it with `OPENCODE_DISABLE_TERMINAL_TITLE=1`, or run the
+  "Disable terminal title" command once.
 
 If you keep OpenCode's title, toasts are still shown; they just are not
-skipped for the focused tab. Outside Windows Terminal, or over SSH, the plugin
-sets no title and passes none of these options.
+skipped for the focused tab. Outside Windows Terminal, or over SSH, the
+plugins set no title and pass none of these options.
 
 | Variable | Effect |
 | --- | --- |
@@ -239,7 +245,8 @@ The reference interface is libnotify's
 | `-c`, `--category`, `-e`, `--transient`, `-h`, `--hint`, `-r`, `--replace-id`, `-w`, `--wait`, `-A`, `--action`, `--selected-action-fd`, `--activation-token-fd` | Accepted for compatibility; Windows has no equivalent. |
 | `-?`, `--help`, `-v`, `--version`, `--debug` | Help, version, backend diagnostics. |
 | `--skip-if-focused`, `--match-title=TEXT`, `--focus-on-click` | Windows Terminal integration (see [Windows Terminal](#windows-terminal)). |
-| `--install-opencode-plugin`, `--uninstall-opencode-plugin`, `--print-opencode-plugin`, `--force` | Manage the OpenCode plugin (see [OpenCode](#opencode)). |
+| `--install-opencode-plugin`, `--uninstall-opencode-plugin`, `--print-opencode-plugin`, `--force` | Manage the OpenCode V2 plugin (see [OpenCode](#opencode)). |
+| `--install-opencode-v1-plugin`, `--uninstall-opencode-v1-plugin`, `--print-opencode-v1-plugin` | Manage the OpenCode v1 plugin (see [OpenCode](#opencode)). |
 
 Combined boolean short options such as `-ep` work as in libnotify. The `--`
 separator is supported, so summaries starting with `-` pass through unchanged.

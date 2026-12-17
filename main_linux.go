@@ -21,8 +21,8 @@ func main() {
 // options, answers --help and --version itself, and otherwise converts WSL
 // paths and starts the Windows backend notify-send.exe.
 func runLinux(args []string, stdout, stderr io.Writer) int {
-	if action, force, extra := parsePluginCommand(args); action != pluginNone {
-		return runPluginCommand(action, force, extra, stdout, stderr)
+	if target, action, force, extra := parsePluginCommand(args); action != pluginNone {
+		return runPluginCommand(target, action, force, extra, stdout, stderr)
 	}
 	if isHelpOrVersion(args) {
 		return run(args, stdout, stderr)

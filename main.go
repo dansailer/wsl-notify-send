@@ -337,10 +337,13 @@ func printUsage(w io.Writer) {
 	writeLine(w, "      --match-title=TEXT     only when the focused tab's title contains TEXT")
 	writeLine(w, "      --focus-on-click       clicking the toast focuses Windows Terminal (and the matching tab)")
 	writeLine(w)
-	writeLine(w, "OpenCode plugin (WSL only, used alone):")
-	writeLine(w, "      --install-opencode-plugin [--force]")
-	writeLine(w, "      --uninstall-opencode-plugin")
-	writeLine(w, "      --print-opencode-plugin")
+	writeLine(w, "OpenCode plugins (WSL only, used alone):")
+	writeLine(w, "      --install-opencode-plugin [--force]     install the plugin for OpenCode V2")
+	writeLine(w, "      --uninstall-opencode-plugin             remove the plugin for OpenCode V2")
+	writeLine(w, "      --print-opencode-plugin                 print the plugin for OpenCode V2")
+	writeLine(w, "      --install-opencode-v1-plugin [--force]  install the plugin for OpenCode v1")
+	writeLine(w, "      --uninstall-opencode-v1-plugin          remove the plugin for OpenCode v1")
+	writeLine(w, "      --print-opencode-v1-plugin              print the plugin for OpenCode v1")
 }
 
 func writef(w io.Writer, format string, args ...any) {

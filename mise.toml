@@ -59,9 +59,9 @@ fi
 run_windows = "go test -race -count=1 ./..."
 
 [tasks.test-plugin]
-description = "Test the embedded OpenCode plugin with Node's built-in test runner (no npm packages)"
+description = "Test the embedded OpenCode V2 and v1 plugins with Node's built-in test runner (no npm packages)"
 # setsid detaches the tests from the terminal, so the plugin cannot retitle it.
-run = "setsid --wait node --test tests/opencode-plugin.test.mjs"
+run = "setsid --wait node --test tests/opencode-plugin.test.mjs tests/opencode-plugin-v1.test.mjs"
 
 [tasks.test-launcher]
 description = "Test the WSL-side notify-send against a fake Windows backend"
