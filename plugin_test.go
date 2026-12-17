@@ -299,6 +299,19 @@ func TestUsageListsBothPluginOptionSets(t *testing.T) {
 	}
 }
 
+func TestPluginInstallPrintsWindowsTerminalTip(t *testing.T) {
+	const tip = "Terminal Emulation > Suppress title changes to Off"
+	for _, option := range []string{"--install-opencode-plugin", "--install-opencode-v1-plugin"} {
+		t.Run(option, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			code, out, errOut := pluginCommand(t, option)
+			if code != 0 || !strings.Contains(out, tip) {
+				t.Fatalf("install: code %d, stdout %q, stderr %q; want Windows Terminal profile tip", code, out, errOut)
+			}
+		})
+	}
+}
+
 func TestExpandShortFlags(t *testing.T) {
 	tests := []struct {
 		in, want string

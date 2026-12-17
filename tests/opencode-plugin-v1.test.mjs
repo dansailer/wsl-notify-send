@@ -148,6 +148,35 @@ test("session state handles more than MAX_SESSIONS without losing active work", 
   assert.equal(split(args).body, "Task survived session cleanup")
 })
 
+test("assistant message IDs are capped while the latest reply is retained", async () => {
+  const events = [busy]
+  for (let i = 0; i < 500; i++) {
+    const messageID = "msg_" + i
+    events.push(assistant({ id: messageID }), text("Reply " + i, { messageID }))
+  }
+  events.push(idle)
+  const [args] = await run(events)
+  assert.equal(split(args).body, "Reply 499")
+})
+
+test("busy sessions cannot grow the session map past MAX_SESSIONS", async () => {
+  const events = [busy, assistant(), text("Tracked session")]
+  for (let i = 0; i < 199; i++) {
+    events.push(ev("session.status", { sessionID: "ses_busy_" + i, status: { type: "busy" } }))
+  }
+  const overflow = "ses_overflow"
+  events.push(
+    ev("session.status", { sessionID: overflow, status: { type: "busy" } }),
+    ev("message.updated", { info: { id: "msg_overflow", sessionID: overflow, role: "assistant" } }),
+    ev("message.part.updated", { part: { id: "part_overflow", sessionID: overflow, messageID: "msg_overflow", type: "text", text: "Must not be tracked" } }),
+    ev("session.status", { sessionID: overflow, status: { type: "idle" } }),
+    idle,
+  )
+  const calls = await run(events)
+  assert.equal(calls.length, 1)
+  assert.equal(split(calls[0]).body, "Tracked session")
+})
+
 test("finished task reports the last completed todo and falls back to the project name", async () => {
   const [args] = await run([
     ev("session.updated", { info: { id: sid, title: "New session - 2026-12-17T10:00:00.000Z" } }),

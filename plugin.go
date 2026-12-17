@@ -177,6 +177,7 @@ func installOpencodePlugin(target opencodePluginTarget, path string, force bool,
 	}
 	writef(stdout, "Installed %s plugin: %s\n", target.label, path)
 	writeLine(stdout, "Restart OpenCode to load it.")
+	writeLine(stdout, `For best results in Windows Terminal, set your WSL profile's Terminal Emulation > Suppress title changes to Off.`)
 	return nil
 }
 

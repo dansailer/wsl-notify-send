@@ -122,35 +122,44 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
 
   // Per session: title, whether it is a subagent (child) session, whether a
   // task is running, what that task did last, and whether it failed or was aborted.
-  // The oldest idle sessions are forgotten once there are more than MAX_SESSIONS.
+  // Idle sessions are evicted first. When every slot is busy, new sessions
+  // are left untracked rather than letting the map grow without a bound.
+  const MAX_ASSISTANT_MESSAGES = 32
   const sessions = new Map()
   const session = (id) => {
+    if (!id) return
     let s = sessions.get(id)
     if (s) return s
-    sessions.set(id, (s = { title: "", child: false, busy: false, reply: "", step: "", error: "", aborted: false, failed: false, assistants: new Set() }))
-    for (const [old, state] of sessions) {
-      if (sessions.size <= MAX_SESSIONS) break
-      if (!state.busy && old !== id) sessions.delete(old)
+    if (sessions.size >= MAX_SESSIONS) {
+      for (const [old, state] of sessions) {
+        if (!state.busy) sessions.delete(old)
+        if (sessions.size < MAX_SESSIONS) break
+      }
+      if (sessions.size >= MAX_SESSIONS) return
     }
+    sessions.set(id, (s = { title: "", child: false, busy: false, reply: "", step: "", error: "", aborted: false, failed: false, assistants: new Set() }))
     return s
   }
   const remember = (info) => {
     if (!info?.id) return
     const s = session(info.id)
+    if (!s) return
     s.title = info.title && !DEFAULT_SESSION_TITLE.test(info.title) ? oneLine(info.title) : ""
     s.child = Boolean(info.parentID)
   }
   const heading = (s, verb) => "OpenCode " + verb + (s.title ? ": " + s.title : project ? ": " + project : "")
 
   function start(s) {
-    if (!s.busy) Object.assign(s, { reply: "", step: "", error: "", aborted: false, failed: false })
+    if (!s) return
+    if (!s.busy) Object.assign(s, { reply: "", step: "", error: "", aborted: false, failed: false, assistants: new Set() })
     s.busy = true
   }
 
   // finish reports the end of a task: failed, aborted (silent) or finished.
   function finish(s) {
-    if (!s.busy) return
+    if (!s?.busy) return
     s.busy = false
+    s.assistants.clear()
     if (s.child || s.aborted) return
     if (s.failed) {
       notify(heading(s, "failed"), s.error || "Task failed", "critical")
@@ -182,21 +191,22 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
         sessions.delete(p.sessionID ?? p.info?.id)
         break
       case "session.status": {
-        const s = session(p.sessionID)
+        if (!p.sessionID) break
         const type = p.status?.type
-        if (type === "busy" || type === "retry") start(s)
-        else if (type === "idle") finish(s)
+        if (type === "busy" || type === "retry") start(session(p.sessionID))
+        else if (type === "idle") finish(sessions.get(p.sessionID))
         break
       }
       case "session.idle":
         // Sent together with session.status idle; whichever comes first wins.
-        finish(session(p.sessionID))
+        finish(sessions.get(p.sessionID))
         break
       case "session.error": {
         // Not every session error ends the task (for example a file that could
         // not be read), so only remember it; message.updated marks real failures.
         if (!p.sessionID) break
         const s = session(p.sessionID)
+        if (!s) break
         if (p.error?.name === "MessageAbortedError") s.aborted = true
         else s.error = errorMessage(p.error) || s.error
         break
@@ -205,7 +215,13 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
         const info = p.info
         if (info?.role !== "assistant" || info.summary) break
         const s = session(info.sessionID ?? p.sessionID)
-        s.assistants.add(info.id)
+        if (!s) break
+        if (s.busy && info.id && !s.assistants.has(info.id)) {
+          if (s.assistants.size >= MAX_ASSISTANT_MESSAGES) {
+            s.assistants.delete(s.assistants.values().next().value)
+          }
+          s.assistants.add(info.id)
+        }
         if (info.error?.name === "MessageAbortedError") s.aborted = true
         else if (info.error) {
           s.failed = true
@@ -220,8 +236,8 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
       case "message.part.updated": {
         const part = p.part
         if (!part) break
-        const s = session(part.sessionID ?? p.sessionID)
-        if (!s.busy) break
+        const s = sessions.get(part.sessionID ?? p.sessionID)
+        if (!s?.busy) break
         if (part.type === "tool" && part.state?.status === "completed") {
           s.step = describeTool(part.tool, part.state)
         } else if (part.type === "text" && !part.synthetic && !part.ignored && s.assistants.has(part.messageID)) {
@@ -230,9 +246,9 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
         break
       }
       case "todo.updated": {
-        const s = session(p.sessionID)
+        const s = sessions.get(p.sessionID)
         const done = Array.isArray(p.todos) ? p.todos.filter((t) => t?.status === "completed").at(-1) : undefined
-        if (s.busy && done?.content) s.step = "Completed: " + oneLine(done.content)
+        if (s?.busy && done?.content) s.step = "Completed: " + oneLine(done.content)
         break
       }
     }
