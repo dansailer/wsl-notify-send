@@ -43,16 +43,36 @@ type notificationRequest struct {
 	SelectedActionFD  int
 	ActivationTokenFD int
 	Hints             stringList
+
+	// Windows Terminal integration (not part of libnotify).
+	SkipIfFocused bool   // skip the toast while Windows Terminal is focused
+	MatchTitle    string // narrows SkipIfFocused and FocusOnClick to tabs whose title contains this
+	FocusOnClick  bool   // clicking the toast focuses Windows Terminal
 }
+
+// Environment variables that set the Windows Terminal options. The WSL-side
+// notify-send forwards them to notify-send.exe; command-line options win.
+const (
+	envSkipIfFocused = "WSL_NOTIFY_SEND_SKIP_IF_FOCUSED"
+	envMatchTitle    = "WSL_NOTIFY_SEND_MATCH_TITLE"
+	envFocusOnClick  = "WSL_NOTIFY_SEND_FOCUS_ON_CLICK"
+	envDebug         = "WSL_NOTIFY_SEND_DEBUG"
+)
 
 type options struct {
 	notificationRequest
 	debug   bool
 	version bool
 	help    bool
+	// warnings are problems with the environment that do not stop the
+	// notification; they are printed in debug mode.
+	warnings []string
 }
 
-var sendNotification = sendWindowsNotification
+var (
+	sendNotification        = sendWindowsNotification
+	currentForegroundWindow = foregroundWindowInfo
+)
 
 func run(args []string, stdout, stderr io.Writer) int {
 	opts, positional, err := parseOptions(args)
@@ -97,9 +117,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		request.Wait = true
 	}
 
-	if err := sendNotification(request); err != nil {
-		writef(stderr, "notify-send: %v\n", err)
-		return 3
+	debug := opts.debug || os.Getenv(envDebug) == "1"
+	if debug {
+		for _, warning := range opts.warnings {
+			writef(stderr, "notify-send: %s\n", warning)
+		}
+	}
+	suppressed := false
+	if request.SkipIfFocused {
+		if fg, ok := currentForegroundWindow(); ok && suppressedByFocus(fg, request.MatchTitle) {
+			suppressed = true
+			if debug {
+				writef(stderr, "%s", suppressedMessage(fg))
+			}
+		}
+	}
+	if !suppressed {
+		if err := sendNotification(request); err != nil {
+			writef(stderr, "notify-send: %v\n", err)
+			return 3
+		}
 	}
 
 	if request.PrintID || request.IDFD >= 0 {
@@ -115,7 +152,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if opts.debug {
+	if debug && !suppressed {
 		writef(stderr, "notify-send: notification accepted by Windows backend (app=%q urgency=%s)\n", request.AppName, request.Urgency)
 	}
 
@@ -123,7 +160,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func parseOptions(args []string) (options, []string, error) {
+	// An invalid title from the environment is ignored rather than failing
+	// every notification; an invalid --match-title is still an error.
+	envTitle := strings.TrimSpace(os.Getenv(envMatchTitle))
+	var warnings []string
+	if err := validateMatchTitle(envTitle); err != nil {
+		warnings = append(warnings, fmt.Sprintf("ignoring %s: %v", envMatchTitle, err))
+		envTitle = ""
+	}
 	opts := options{
+		warnings: warnings,
 		notificationRequest: notificationRequest{
 			Urgency:           "normal",
 			ExpireTime:        -1,
@@ -131,6 +177,9 @@ func parseOptions(args []string) (options, []string, error) {
 			ReplaceID:         0,
 			SelectedActionFD:  -1,
 			ActivationTokenFD: -1,
+			SkipIfFocused:     envEnabled(envSkipIfFocused),
+			MatchTitle:        envTitle,
+			FocusOnClick:      envEnabled(envFocusOnClick),
 		},
 	}
 
@@ -168,6 +217,9 @@ func parseOptions(args []string) (options, []string, error) {
 	flags.BoolVar(&opts.help, "help", false, "show help")
 	flags.BoolVar(&opts.help, "?", false, "show help")
 	flags.BoolVar(&opts.debug, "debug", false, "print backend diagnostics")
+	flags.BoolVar(&opts.SkipIfFocused, "skip-if-focused", opts.SkipIfFocused, "skip the toast while Windows Terminal is focused")
+	flags.StringVar(&opts.MatchTitle, "match-title", opts.MatchTitle, "only tabs whose title contains this text")
+	flags.BoolVar(&opts.FocusOnClick, "focus-on-click", opts.FocusOnClick, "focus Windows Terminal when the toast is clicked")
 
 	if err := flags.Parse(expandShortFlags(args)); err != nil {
 		return options{}, nil, err
@@ -178,6 +230,9 @@ func parseOptions(args []string) (options, []string, error) {
 	case "low", "normal", "critical":
 	default:
 		return options{}, nil, fmt.Errorf("invalid urgency %q (expected low, normal, or critical)", opts.Urgency)
+	}
+	if err := validateMatchTitle(opts.MatchTitle); err != nil {
+		return options{}, nil, err
 	}
 
 	return opts, flags.Args(), nil
@@ -216,12 +271,21 @@ func allBooleanShorts(letters string) bool {
 	return true
 }
 
+// envEnabled reports whether an environment variable holds a true value
+// (1, t, true, ...). Unset or invalid values are false.
+func envEnabled(name string) bool {
+	enabled, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(name)))
+	return err == nil && enabled
+}
+
 func unescapeBody(body string) string {
 	if !strings.Contains(body, `\`) {
 		return body
 	}
 
-	quoted := `"` + strings.ReplaceAll(body, `"`, `\"`) + `"`
+	// Real line breaks are kept: strconv.Unquote rejects them, so they are
+	// turned into escapes first.
+	quoted := `"` + strings.NewReplacer(`"`, `\"`, "\n", `\n`, "\r", `\r`).Replace(body) + `"`
 	decoded, err := strconv.Unquote(quoted)
 	if err != nil {
 		return body
@@ -267,6 +331,11 @@ func printUsage(w io.Writer) {
 	writeLine(w, "  -?, --help")
 	writeLine(w, "  -v, --version")
 	writeLine(w, "      --debug")
+	writeLine(w)
+	writeLine(w, "Windows Terminal:")
+	writeLine(w, "      --skip-if-focused      skip the toast while Windows Terminal is focused")
+	writeLine(w, "      --match-title=TEXT     only when the focused tab's title contains TEXT")
+	writeLine(w, "      --focus-on-click       clicking the toast focuses Windows Terminal (and the matching tab)")
 	writeLine(w)
 	writeLine(w, "OpenCode plugin (WSL only, used alone):")
 	writeLine(w, "      --install-opencode-plugin [--force]")

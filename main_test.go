@@ -20,7 +20,16 @@ func captureSender(t *testing.T) *notificationRequest {
 		*request = value
 		return nil
 	}
+	setForeground(t, foregroundWindow{}, false)
 	return request
+}
+
+// setForeground fakes the focused window for --skip-if-focused.
+func setForeground(t *testing.T, fg foregroundWindow, ok bool) {
+	t.Helper()
+	original := currentForegroundWindow
+	t.Cleanup(func() { currentForegroundWindow = original })
+	currentForegroundWindow = func() (foregroundWindow, bool) { return fg, ok }
 }
 
 func TestRunMiseInvocation(t *testing.T) {
@@ -124,6 +133,23 @@ func TestRunPreservesMalformedBodyEscape(t *testing.T) {
 	}
 	if request.Body != body {
 		t.Fatalf("body = %q, want %q", request.Body, body)
+	}
+}
+
+func TestUnescapeBodyWithRealLineBreaks(t *testing.T) {
+	// The OpenCode plugin doubles backslashes and joins lines with real
+	// newlines; both must survive.
+	tests := map[string]string{
+		"Fixed src\\\\new.go\nLast step: read: C:\\\\temp": "Fixed src\\new.go\nLast step: read: C:\\temp",
+		"a\r\nb\\tc":           "a\r\nb\tc",
+		"plain\nlines":         "plain\nlines",
+		"malformed\\q\nescape": "malformed\\q\nescape",
+		`say "hi"\n`:           "say \"hi\"\n",
+	}
+	for in, want := range tests {
+		if got := unescapeBody(in); got != want {
+			t.Errorf("unescapeBody(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

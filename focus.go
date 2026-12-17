@@ -1,0 +1,86 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strings"
+)
+
+// Windows Terminal integration. The platform-independent rules live here so
+// they can be tested everywhere; focus_windows.go provides the Win32 calls.
+
+const (
+	terminalProcess     = "WindowsTerminal.exe"
+	terminalWindowClass = "CASCADIA_HOSTING_WINDOW_CLASS"
+)
+
+// foregroundWindow describes the window that has keyboard focus.
+type foregroundWindow struct {
+	Process string // full image path of the owning process
+	Title   string // window title; Windows Terminal shows the selected tab's title
+}
+
+// suppressedByFocus reports whether a toast is redundant because Windows
+// Terminal is the foreground window and, when match is set, its title (the
+// selected tab's title) contains match, ignoring case. Any other foreground
+// application, including other terminals, never suppresses a toast.
+func suppressedByFocus(fg foregroundWindow, match string) bool {
+	if !strings.EqualFold(baseName(fg.Process), terminalProcess) {
+		return false
+	}
+	return match == "" || strings.Contains(strings.ToLower(fg.Title), strings.ToLower(match))
+}
+
+// baseName returns the last element of a Windows or slash-separated path.
+func baseName(path string) string {
+	if i := strings.LastIndexAny(path, "\\/"); i >= 0 {
+		return path[i+1:]
+	}
+	return path
+}
+
+// windowActions are the Win32 operations behind click-to-focus. A zero
+// window handle means "not found".
+type windowActions struct {
+	selectTab  func(title string) uintptr // selects the matching tab, returns its window
+	findWindow func() uintptr             // the most recently active Windows Terminal window
+	activate   func(hwnd uintptr) bool    // restores and focuses the window
+}
+
+// focusTerminal brings Windows Terminal to the front: the window with the
+// tab whose title contains title (selecting that tab), otherwise the most
+// recent Windows Terminal window. It reports whether a window was activated.
+func focusTerminal(title string, w windowActions) bool {
+	var hwnd uintptr
+	if title != "" {
+		hwnd = w.selectTab(title)
+	}
+	if hwnd == 0 {
+		hwnd = w.findWindow()
+	}
+	return hwnd != 0 && w.activate(hwnd)
+}
+
+// handleFocusURI runs when the user clicks a toast created with
+// --focus-on-click. An invalid URI is rejected; a missing Windows Terminal is
+// not an error, because there is nothing left to do.
+func handleFocusURI(args []string, stderr io.Writer, w windowActions, debug bool) int {
+	if len(args) != 1 {
+		writeLine(stderr, "notify-send: --handle-uri takes exactly one URI")
+		return 2
+	}
+	title, err := parseFocusURI(args[0])
+	if err != nil {
+		writef(stderr, "notify-send: %v\n", err)
+		return 2
+	}
+	if !focusTerminal(title, w) && debug {
+		writeLine(stderr, "notify-send: no Windows Terminal window to focus")
+	}
+	return 0
+}
+
+// suppressedMessage is the debug line for a toast skipped by --skip-if-focused.
+func suppressedMessage(fg foregroundWindow) string {
+	return fmt.Sprintf("notify-send: toast suppressed, Windows Terminal is in the foreground (title %q)\n", fg.Title)
+}

@@ -6,6 +6,34 @@ import (
 	"testing"
 )
 
+// toastXML builds a toast without a click action.
+func toastXML(title, body, icon string, long, silent bool) string {
+	return toast{Title: title, Body: body, Icon: icon, Long: long, Silent: silent}.xml()
+}
+
+func TestToastXMLLaunchesFocusProtocol(t *testing.T) {
+	got := toast{Title: "Done", Launch: focusLaunchURI(`a&b "c" <d>`)}.xml()
+	var parsed struct {
+		ActivationType string `xml:"activationType,attr"`
+		Launch         string `xml:"launch,attr"`
+	}
+	if err := xml.Unmarshal([]byte(got), &parsed); err != nil {
+		t.Fatalf("toast XML is not well formed: %v\n%s", err, got)
+	}
+	if parsed.ActivationType != "protocol" {
+		t.Fatalf("activationType = %q", parsed.ActivationType)
+	}
+	title, err := parseFocusURI(parsed.Launch)
+	if err != nil || title != `a&b "c" <d>` {
+		t.Fatalf("launch = %q: title %q, %v", parsed.Launch, title, err)
+	}
+
+	plain := toastXML("Done", "", "", false, true)
+	if strings.Contains(plain, "activationType") || strings.Contains(plain, "launch=") {
+		t.Fatalf("toast without click action has one: %s", plain)
+	}
+}
+
 func TestToastXMLEscapesTextAndAttributes(t *testing.T) {
 	got := toastXML(`A & B <c> "d" 'e'`, "line1\nline2 ]]> end", `C:\icons\a&b.png`, false, true)
 

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The caller's own settings (for example an exported WSL_NOTIFY_SEND_EXE)
+# must not change which backend the tests reach.
+while IFS= read -r name; do unset "$name"; done < <(compgen -e WSL_NOTIFY_SEND_)
+
 root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 launcher="$root_dir/notify-send"
 # Run a copy without a companion notify-send.exe next to it, so the build
@@ -213,5 +217,24 @@ assert_args 'plugin option after --' --app-name "$default_name" -- --install-ope
 
 env HOME="$plugin_home" XDG_CONFIG_HOME="$plugin_home" "$launcher" --uninstall-opencode-plugin > /dev/null
 [[ ! -e "$plugin_file" ]] || { printf 'plugin was not removed\n' >&2; exit 1; }
+
+# Windows Terminal options pass through unchanged; the value of --match-title
+# is not an icon option.
+run_launcher env WSL_NOTIFY_SEND_EXE="$backend" PATH="$fake_bin:$PATH" \
+	"$launcher" --skip-if-focused --match-title -i --focus-on-click Title
+assert_args 'terminal options' --app-name "$default_name" --skip-if-focused --match-title -i --focus-on-click Title
+
+# The environment variables that notify-send.exe reads are added to WSLENV,
+# so WSL passes them to Windows.
+env_backend="$temp_dir/env-backend.exe"
+printf '%s\n' \
+	'#!/usr/bin/env bash' \
+	'printf "%s" "${WSLENV:-}" > "$LAUNCHER_TEST_RECORD"' > "$env_backend"
+chmod +x "$env_backend"
+reset_record
+env -u WSL_NOTIFY_SEND_ICON -u WSL_NOTIFY_SEND_DEBUG -u WSL_NOTIFY_SEND_MATCH_TITLE -u WSL_NOTIFY_SEND_FOCUS_ON_CLICK \
+	LAUNCHER_TEST_RECORD="$record" WSL_NOTIFY_SEND_EXE="$env_backend" PATH="$fake_bin:$PATH" \
+	WSLENV='USERPROFILE/p' WSL_NOTIFY_SEND_SKIP_IF_FOCUSED=1 "$launcher" Title
+[[ "$(<"$record")" == 'USERPROFILE/p:WSL_NOTIFY_SEND_SKIP_IF_FOCUSED' ]] || { printf 'WSLENV = %q\n' "$(<"$record")" >&2; exit 1; }
 
 printf 'launcher integration tests passed\n'

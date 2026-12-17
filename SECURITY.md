@@ -22,9 +22,18 @@ impact, steps to reproduce, and the `notify-send --version` output.
 - Notification text, the app name and icon paths are passed to PowerShell
   through environment variables, never on a command line or inside the script,
   and XML special characters are escaped.
-- The only registry change is the app name registration under
+- Registry changes are per user only: the app name registration under
   `HKCU\Software\Classes\AppUserModelId`, which Windows needs to show
-  unpackaged apps in the notification centre.
+  unpackaged apps in the notification centre, and, only with
+  `--focus-on-click`, the `wsl-notify-send:` URL protocol under
+  `HKCU\Software\Classes\wsl-notify-send`.
+- The protocol handler (`--handle-uri`) treats every URI as untrusted: it
+  accepts only `wsl-notify-send://focus` with an optional `title` of at most
+  256 characters without control characters, and it can only select a
+  Windows Terminal tab and focus its window. The title reaches the UI
+  Automation script through an environment variable, never as script text.
+- `--skip-if-focused` reads the foreground window's process name and title
+  with Win32 calls; nothing is stored or sent anywhere.
 - The OpenCode plugin is embedded in the binary. `--install-opencode-plugin`
   writes it atomically with mode `0644` and refuses to overwrite a file that
   differs from the bundled plugin unless `--force` is given.
