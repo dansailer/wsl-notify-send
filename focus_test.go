@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSuppressedByFocus(t *testing.T) {
@@ -112,5 +114,49 @@ func TestHandleFocusURI(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "no Windows Terminal window") {
 		t.Fatalf("debug output = %q", stderr.String())
+	}
+}
+
+func TestWindowWithTitle(t *testing.T) {
+	windows := []terminalWindow{{HWND: 1, Title: "bash"}, {HWND: 2, Title: "opencode · api [3F5F2596]"}, {HWND: 3, Title: "opencode · web [3f5f2596]"}}
+	for title, want := range map[string]uintptr{"3f5f2596": 2, "WEB": 3, "bash": 1, "missing": 0, "": 0} {
+		if got := windowWithTitle(windows, title); got != want {
+			t.Errorf("windowWithTitle(%q) = %d, want %d", title, got, want)
+		}
+	}
+	if windowWithTitle(nil, "x") != 0 {
+		t.Error("no windows matched")
+	}
+}
+
+func TestChooseTerminalTab(t *testing.T) {
+	windows := []terminalWindow{{HWND: 1, Title: "bash"}, {HWND: 2, Title: "opencode · api [3f5f2596]"}}
+
+	// Fast path: the tab is already selected in a window, so UI Automation
+	// is never called.
+	uiaCalled := false
+	noUIA := func([]uintptr, string) uintptr { uiaCalled = true; return 99 }
+	if got := chooseTerminalTab(windows, "3f5f2596", noUIA, time.Second); got != 2 || uiaCalled {
+		t.Fatalf("fast path: got %d, UI Automation called %v; want 2 without UI Automation", got, uiaCalled)
+	}
+
+	// Otherwise UI Automation gets every window handle and the title.
+	var gotHandles []uintptr
+	var gotTitle string
+	viaUIA := func(handles []uintptr, title string) uintptr { gotHandles, gotTitle = handles, title; return 1 }
+	if got := chooseTerminalTab(windows, "htop", viaUIA, time.Second); got != 1 || !slices.Equal(gotHandles, []uintptr{1, 2}) || gotTitle != "htop" {
+		t.Fatalf("UI Automation path: got %d, handles %v, title %q", got, gotHandles, gotTitle)
+	}
+
+	// A hanging UI Automation search is cut off by the timeout.
+	block := make(chan struct{})
+	defer close(block)
+	hang := func([]uintptr, string) uintptr { <-block; return 1 }
+	start := time.Now()
+	if got := chooseTerminalTab(windows, "htop", hang, 50*time.Millisecond); got != 0 {
+		t.Fatalf("timed-out UI Automation returned %d, want 0", got)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("timeout took %v", elapsed)
 	}
 }

@@ -16,12 +16,14 @@ impact, steps to reproduce, and the `notify-send --version` output.
 
 ## Security design
 
-- The Windows backend has no third-party Go dependencies. It builds the toast
-  XML itself and shows it with the Windows PowerShell 5.1 that ships with
-  Windows, calling the WinRT toast API.
-- Notification text, the app name and icon paths are passed to PowerShell
-  through environment variables, never on a command line or inside the script,
-  and XML special characters are escaped.
+- The Windows backend has no third-party Go dependencies and starts no
+  helper process: it calls the WinRT toast API, the registry and UI
+  Automation directly through system DLLs (`combase.dll`, `ole32.dll`,
+  `oleaut32.dll`, `advapi32.dll`, `user32.dll`), which Windows always loads
+  from System32.
+- Notification text, the app name and icon paths never become part of a
+  command line or script; the toast XML is built in Go with XML special
+  characters escaped.
 - Registry changes are per user only: the app name registration under
   `HKCU\Software\Classes\AppUserModelId`, which Windows needs to show
   unpackaged apps in the notification centre, and, only with
@@ -30,8 +32,8 @@ impact, steps to reproduce, and the `notify-send --version` output.
 - The protocol handler (`--handle-uri`) treats every URI as untrusted: it
   accepts only `wsl-notify-send://focus` with an optional `title` of at most
   256 characters without control characters, and it can only select a
-  Windows Terminal tab and focus its window. The title reaches the UI
-  Automation script through an environment variable, never as script text.
+  Windows Terminal tab and focus its window. The title is only compared
+  with tab titles; it is never executed or passed on.
 - `--skip-if-focused` reads the foreground window's process name and title
   with Win32 calls; nothing is stored or sent anywhere.
 - The OpenCode plugins are embedded in the binary. `--install-opencode-plugin`

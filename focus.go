@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // Windows Terminal integration. The platform-independent rules live here so
@@ -28,7 +29,56 @@ func suppressedByFocus(fg foregroundWindow, match string) bool {
 	if !strings.EqualFold(baseName(fg.Process), terminalProcess) {
 		return false
 	}
-	return match == "" || strings.Contains(strings.ToLower(fg.Title), strings.ToLower(match))
+	return match == "" || containsFold(fg.Title, match)
+}
+
+// containsFold reports whether s contains sub, ignoring case.
+func containsFold(s, sub string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
+}
+
+// terminalWindow is a top-level Windows Terminal window. Its title is the
+// title of its selected tab.
+type terminalWindow struct {
+	HWND  uintptr
+	Title string
+}
+
+// windowWithTitle returns the first window whose title contains title,
+// ignoring case, or 0. A match means the wanted tab is already the selected
+// tab of that window, so it only needs to be brought to the front.
+func windowWithTitle(windows []terminalWindow, title string) uintptr {
+	if title == "" {
+		return 0
+	}
+	for _, w := range windows {
+		if containsFold(w.Title, title) {
+			return w.HWND
+		}
+	}
+	return 0
+}
+
+// chooseTerminalTab finds the window that holds the tab whose title contains
+// title. The fast path needs no UI Automation: a window whose title matches
+// already shows that tab. Otherwise viaUIA selects the tab; it is given at
+// most timeout, after which the caller falls back to the most recent window.
+func chooseTerminalTab(windows []terminalWindow, title string, viaUIA func([]uintptr, string) uintptr, timeout time.Duration) uintptr {
+	if hwnd := windowWithTitle(windows, title); hwnd != 0 {
+		return hwnd
+	}
+	handles := make([]uintptr, len(windows))
+	for i, w := range windows {
+		handles[i] = w.HWND
+	}
+	result := make(chan uintptr, 1)
+	go func() { result <- viaUIA(handles, title) }()
+	select {
+	case hwnd := <-result:
+		return hwnd
+	case <-time.After(timeout):
+		return 0
+	}
 }
 
 // baseName returns the last element of a Windows or slash-separated path.
