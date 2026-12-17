@@ -134,16 +134,20 @@ WSL_NOTIFY_SEND_EXE="{{ config_root }}/notify-send.exe" \
   -- "Test notification" "WSLInterop is working"
 '''
 
-[tasks.install-wsl]
-description = "Build and install notify-send and notify-send.exe in ~/.local/bin"
-depends = ["build-linux", "build-windows"]
-shell = "bash -c"
-run = '''
-set -euo pipefail
-mkdir -p "$HOME/.local/bin"
-install -m 0755 "{{ config_root }}/notify-send" "$HOME/.local/bin/notify-send"
-install -m 0755 "{{ config_root }}/notify-send.exe" "$HOME/.local/bin/notify-send.exe"
+[tasks.test-opencode]
+description = "Simulate an OpenCode plugin callback in this Windows Terminal tab with the freshly built binaries (manual, WSL only)"
+depends = ["build-windows", "build-linux"]
+usage = '''
+flag "--plugin <plugin>" default="v2" help="OpenCode plugin to load" {
+  choices "v2" "v1"
+}
+flag "--event <event>" default="finished" help="what OpenCode reports" {
+  choices "finished" "failed" "permission" "question"
+}
+flag "--delay <seconds>" default="5" help="seconds to switch away before the event fires"
 '''
+# Not under setsid: the plugin must reach this terminal to title the tab.
+run = 'node tests/simulate-opencode.mjs --plugin "${usage_plugin?}" --event "${usage_event?}" --delay "${usage_delay?}"'
 
 [tasks.install-hooks]
 description = "Install Lefthook Git hooks"

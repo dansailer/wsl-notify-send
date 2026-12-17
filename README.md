@@ -69,7 +69,9 @@ in milliseconds. The Linux `notify-send` adds the
 
 ```bash
 mise install
-mise run install-wsl     # builds both binaries and installs them in ~/.local/bin
+mise run build-linux
+mise run build-windows
+install -D -m 0755 notify-send notify-send.exe -t ~/.local/bin
 ```
 
 If `notify-send.exe` is not next to `notify-send` and not on the Windows `PATH`
@@ -206,8 +208,8 @@ Windows Terminal it does nothing. The handler accepts only that URI shape and
 only focuses Windows Terminal, so other programs opening such a link cannot
 make it do anything else. To remove the protocol, delete the registry key.
 
-The handler path is wherever `notify-send.exe` ran from. After
-`mise run install-wsl` that is inside the WSL file system
+The handler path is wherever `notify-send.exe` ran from. When it is
+installed in `~/.local/bin`, that is inside the WSL file system
 (`\\wsl.localhost\<distro>\home\…\.local\bin\notify-send.exe`), so:
 
 - a click while the distro is stopped starts WSL first, which takes a few
@@ -360,8 +362,22 @@ For click-to-focus, also check that:
 - clicking an old toast in the notification centre after closing its tab
   focuses the most recent Windows Terminal window instead.
 
-For OpenCode, install the plugin, start `opencode`, ask it to run a command
-that needs permission, and switch to another window before it asks.
+`mise run test-opencode` simulates OpenCode in the current Windows Terminal
+tab without running OpenCode: it builds both binaries, loads the bundled
+plugin with fake OpenCode events, and lets it call the fresh `notify-send`
+exactly as OpenCode would. The plugin titles the tab, then after a countdown
+reports the event; switch to another tab or application before the countdown
+ends, and click the toast to come back.
+
+```bash
+mise run test-opencode                                  # V2 plugin, task finished, 5 s
+mise run test-opencode --plugin v1 --event permission   # v1 plugin, permission request
+mise run test-opencode --event failed --delay 10        # events: finished, failed, permission, question
+```
+
+Staying on the tab checks the other half: no toast appears. To try the real
+thing, install the plugin, start `opencode`, ask it to run a command that
+needs permission, and switch to another window before it asks.
 
 ## Release
 
