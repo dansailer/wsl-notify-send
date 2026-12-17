@@ -147,6 +147,9 @@ turn that off:
 - OpenCode V2: set `"terminal": { "title": false }` in `~/.config/opencode/cli.json`.
 - OpenCode v1: start it with `OPENCODE_DISABLE_TERMINAL_TITLE=1`, or run the
   "Disable terminal title" command once.
+- Windows Terminal: in your WSL profile, set Terminal Emulation >
+  Suppress title changes to Off, so the tab shows the plugin's title.
+  The install options print this reminder.
 
 If you keep OpenCode's title, toasts are still shown; they just are not
 skipped for the focused tab. Outside Windows Terminal, or over SSH, the

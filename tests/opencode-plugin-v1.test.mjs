@@ -177,6 +177,33 @@ test("busy sessions cannot grow the session map past MAX_SESSIONS", async () => 
   assert.equal(split(calls[0]).body, "Tracked session")
 })
 
+test("sessions busy for more than 6 hours are evicted to make room", async () => {
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  try {
+    const events = []
+    for (let i = 0; i < 200; i++) events.push(ev("session.status", { sessionID: "ses_stuck_" + i, status: { type: "busy" } }))
+    const hooks = await plugin({ directory: "/work/my-project" })
+    for (const event of events) await hooks.event({ event })
+    now += 6 * 60 * 60 * 1000 + 1
+    for (const event of [busy, assistant(), text("Room was made"), idle]) await hooks.event({ event })
+    const deadline = realNow() + 3000
+    while (readdirSync(calls).length < 1 && realNow() < deadline) await sleep(20)
+    await sleep(50)
+    const out = readdirSync(calls).map((f) => readFileSync(join(calls, f), "utf8").split("\0").slice(0, -1))
+    assert.equal(out.length, 1)
+    assert.equal(split(out[0]).body, "Room was made")
+  } finally {
+    Date.now = realNow
+  }
+})
+
+test("an assistant message seen just before the busy status still provides the reply", async () => {
+  const [args] = await run([assistant(), busy, text("Reply despite ordering"), idle])
+  assert.equal(split(args).body, "Reply despite ordering")
+})
+
 test("finished task reports the last completed todo and falls back to the project name", async () => {
   const [args] = await run([
     ev("session.updated", { info: { id: sid, title: "New session - 2026-12-17T10:00:00.000Z" } }),

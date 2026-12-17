@@ -122,9 +122,14 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
 
   // Per session: title, whether it is a subagent (child) session, whether a
   // task is running, what that task did last, and whether it failed or was aborted.
-  // Idle sessions are evicted first. When every slot is busy, new sessions
-  // are left untracked rather than letting the map grow without a bound.
+  // Idle sessions are evicted first, then sessions that have been busy for
+  // longer than STALE_BUSY_MS (most likely a missed idle event). When every
+  // slot is still taken, new sessions are left untracked rather than letting
+  // the map grow without a bound.
+  // These limits live here rather than next to MAX_SESSIONS because the
+  // helpers above MAX_SESSIONS must stay identical to the V2 plugin.
   const MAX_ASSISTANT_MESSAGES = 32
+  const STALE_BUSY_MS = 6 * 60 * 60 * 1000
   const sessions = new Map()
   const session = (id) => {
     if (!id) return
@@ -135,9 +140,14 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
         if (!state.busy) sessions.delete(old)
         if (sessions.size < MAX_SESSIONS) break
       }
+      const now = Date.now()
+      for (const [old, state] of sessions) {
+        if (sessions.size < MAX_SESSIONS) break
+        if (now - state.busySince > STALE_BUSY_MS) sessions.delete(old)
+      }
       if (sessions.size >= MAX_SESSIONS) return
     }
-    sessions.set(id, (s = { title: "", child: false, busy: false, reply: "", step: "", error: "", aborted: false, failed: false, assistants: new Set() }))
+    sessions.set(id, (s = { title: "", child: false, busy: false, reply: "", step: "", error: "", aborted: false, failed: false, busySince: 0, assistants: new Set() }))
     return s
   }
   const remember = (info) => {
@@ -151,7 +161,9 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
 
   function start(s) {
     if (!s) return
-    if (!s.busy) Object.assign(s, { reply: "", step: "", error: "", aborted: false, failed: false, assistants: new Set() })
+    // Assistant message IDs are kept: message.updated may arrive just before
+    // the busy status. finish clears them, and they are capped anyway.
+    if (!s.busy) Object.assign(s, { reply: "", step: "", error: "", aborted: false, failed: false, busySince: Date.now() })
     s.busy = true
   }
 
@@ -216,7 +228,7 @@ export const WslNotifySend = async ({ directory, worktree } = {}) => {
         if (info?.role !== "assistant" || info.summary) break
         const s = session(info.sessionID ?? p.sessionID)
         if (!s) break
-        if (s.busy && info.id && !s.assistants.has(info.id)) {
+        if (info.id && !s.assistants.has(info.id)) {
           if (s.assistants.size >= MAX_ASSISTANT_MESSAGES) {
             s.assistants.delete(s.assistants.values().next().value)
           }
