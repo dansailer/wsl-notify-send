@@ -87,23 +87,36 @@ func windowText(hwnd uintptr) string {
 	return syscall.UTF16ToString(buf[:n])
 }
 
+// isTerminalWindow reports whether hwnd is a Windows Terminal window: the
+// Windows Terminal window class, owned by WindowsTerminal.exe (the same
+// process check as --skip-if-focused).
 func isTerminalWindow(hwnd uintptr) bool {
 	if hwnd == 0 || call(procIsWindow, hwnd) == 0 {
 		return false
 	}
 	buf := make([]uint16, 256)
 	n := call(procGetClassNameW, hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))) //nolint:gosec // Win32 buffer
-	return syscall.UTF16ToString(buf[:n]) == terminalWindowClass
+	if syscall.UTF16ToString(buf[:n]) != terminalWindowClass {
+		return false
+	}
+	var pid uint32
+	call(procGetWindowThreadProcessID, hwnd, uintptr(unsafe.Pointer(&pid))) //nolint:gosec // Win32 out parameter
+	return pid != 0 && strings.EqualFold(baseName(processImage(pid)), terminalProcess)
 }
 
-// findTerminalWindow returns the topmost Windows Terminal window, which is
-// the most recently active one, or 0.
+// findTerminalWindow returns the first Windows Terminal window in Z order,
+// or 0. FindWindow searches top-level windows from the top of the Z order,
+// so this is usually, but not guaranteed to be, the most recently active one.
 func findTerminalWindow() uintptr {
 	class, err := syscall.UTF16PtrFromString(terminalWindowClass)
 	if err != nil {
 		return 0
 	}
-	return call(procFindWindowW, uintptr(unsafe.Pointer(class)), 0) //nolint:gosec // Win32 string argument
+	hwnd := call(procFindWindowW, uintptr(unsafe.Pointer(class)), 0) //nolint:gosec // Win32 string argument
+	if !isTerminalWindow(hwnd) {
+		return 0
+	}
+	return hwnd
 }
 
 // activateWindow restores a minimised Windows Terminal window and brings it

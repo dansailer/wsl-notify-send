@@ -23,6 +23,13 @@ func TestWSLENVForwardsSetVariables(t *testing.T) {
 	if got := wslenvWith("A:B", none); got != "A:B" {
 		t.Fatalf("nothing set: %q", got)
 	}
+	// The icon is already a Windows path, so its translation flags go.
+	if got, want := wslenvWith("WSL_NOTIFY_SEND_ICON/p:A", lookup), "WSL_NOTIFY_SEND_ICON:A:WSL_NOTIFY_SEND_SKIP_IF_FOCUSED:WSL_NOTIFY_SEND_MATCH_TITLE"; got != want {
+		t.Fatalf("icon with /p = %q, want %q", got, want)
+	}
+	if got := wslenvWith("WSL_NOTIFY_SEND_ICON/p", none); got != "WSL_NOTIFY_SEND_ICON/p" {
+		t.Fatalf("unset icon entry changed: %q", got)
+	}
 }
 
 func TestOptionValuesAreNotOptions(t *testing.T) {

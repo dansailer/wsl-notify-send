@@ -75,9 +75,18 @@ func TestTerminalOptionsRejectInvalidMatchTitle(t *testing.T) {
 	if code := run([]string{"--match-title", "a\x1b]0;x", "Title"}, &bytes.Buffer{}, &stderr); code != 2 {
 		t.Fatalf("code %d, stderr %q", code, stderr.String())
 	}
+	// An invalid environment value is ignored (with a debug warning), so it
+	// cannot break every notification.
 	t.Setenv(envMatchTitle, strings.Repeat("a", maxMatchTitle+1))
-	if _, _, err := parseOptions([]string{"Title"}); err == nil {
-		t.Fatal("overlong match title from the environment was accepted")
+	opts, _, err := parseOptions([]string{"Title"})
+	if err != nil || opts.MatchTitle != "" || len(opts.warnings) != 1 {
+		t.Fatalf("overlong env title: %+v, warnings %q, %v", opts.notificationRequest, opts.warnings, err)
+	}
+	captureSender(t)
+	stderr.Reset()
+	t.Setenv(envDebug, "1")
+	if code := run([]string{"Title"}, &bytes.Buffer{}, &stderr); code != 0 || !strings.Contains(stderr.String(), "ignoring "+envMatchTitle) {
+		t.Fatalf("code %d, stderr %q", code, stderr.String())
 	}
 }
 

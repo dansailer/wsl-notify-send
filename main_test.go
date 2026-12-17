@@ -136,6 +136,23 @@ func TestRunPreservesMalformedBodyEscape(t *testing.T) {
 	}
 }
 
+func TestUnescapeBodyWithRealLineBreaks(t *testing.T) {
+	// The OpenCode plugin doubles backslashes and joins lines with real
+	// newlines; both must survive.
+	tests := map[string]string{
+		"Fixed src\\\\new.go\nLast step: read: C:\\\\temp": "Fixed src\\new.go\nLast step: read: C:\\temp",
+		"a\r\nb\\tc":           "a\r\nb\tc",
+		"plain\nlines":         "plain\nlines",
+		"malformed\\q\nescape": "malformed\\q\nescape",
+		`say "hi"\n`:           "say \"hi\"\n",
+	}
+	for in, want := range tests {
+		if got := unescapeBody(in); got != want {
+			t.Errorf("unescapeBody(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestRunShortHelpDoesNotConflictWithHint(t *testing.T) {
 	request := captureSender(t)
 	code := run([]string{"-h", "string:desktop-entry:mise", "Title"}, &bytes.Buffer{}, &bytes.Buffer{})

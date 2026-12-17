@@ -64,6 +64,9 @@ type options struct {
 	debug   bool
 	version bool
 	help    bool
+	// warnings are problems with the environment that do not stop the
+	// notification; they are printed in debug mode.
+	warnings []string
 }
 
 var (
@@ -115,6 +118,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	debug := opts.debug || os.Getenv(envDebug) == "1"
+	if debug {
+		for _, warning := range opts.warnings {
+			writef(stderr, "notify-send: %s\n", warning)
+		}
+	}
 	suppressed := false
 	if request.SkipIfFocused {
 		if fg, ok := currentForegroundWindow(); ok && suppressedByFocus(fg, request.MatchTitle) {
@@ -144,7 +152,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if opts.debug && !suppressed {
+	if debug && !suppressed {
 		writef(stderr, "notify-send: notification accepted by Windows backend (app=%q urgency=%s)\n", request.AppName, request.Urgency)
 	}
 
@@ -152,7 +160,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func parseOptions(args []string) (options, []string, error) {
+	// An invalid title from the environment is ignored rather than failing
+	// every notification; an invalid --match-title is still an error.
+	envTitle := strings.TrimSpace(os.Getenv(envMatchTitle))
+	var warnings []string
+	if err := validateMatchTitle(envTitle); err != nil {
+		warnings = append(warnings, fmt.Sprintf("ignoring %s: %v", envMatchTitle, err))
+		envTitle = ""
+	}
 	opts := options{
+		warnings: warnings,
 		notificationRequest: notificationRequest{
 			Urgency:           "normal",
 			ExpireTime:        -1,
@@ -161,7 +178,7 @@ func parseOptions(args []string) (options, []string, error) {
 			SelectedActionFD:  -1,
 			ActivationTokenFD: -1,
 			SkipIfFocused:     envEnabled(envSkipIfFocused),
-			MatchTitle:        strings.TrimSpace(os.Getenv(envMatchTitle)),
+			MatchTitle:        envTitle,
 			FocusOnClick:      envEnabled(envFocusOnClick),
 		},
 	}
@@ -266,7 +283,9 @@ func unescapeBody(body string) string {
 		return body
 	}
 
-	quoted := `"` + strings.ReplaceAll(body, `"`, `\"`) + `"`
+	// Real line breaks are kept: strconv.Unquote rejects them, so they are
+	// turned into escapes first.
+	quoted := `"` + strings.NewReplacer(`"`, `\"`, "\n", `\n`, "\r", `\r`).Replace(body) + `"`
 	decoded, err := strconv.Unquote(quoted)
 	if err != nil {
 		return body

@@ -101,6 +101,62 @@ test("finished task reports the reply and the last completed step", async () => 
   assert.equal(body, "Fixed the login redirect\nLast step: bash: Run unit tests")
 })
 
+test("Markdown removal keeps underscores, asterisks and backticks inside words", async () => {
+  const cases = [
+    ["Updated focus_windows.go and `snake_case_name`", "Updated focus_windows.go and snake_case_name"],
+    ["- **Done:** _all_ tests pass, 2*3=6", "Done: all tests pass, 2*3=6"],
+    ["---\n\n> 1. First __real__ line", "First real line"],
+  ]
+  for (const [text, want] of cases) {
+    for (const f of readdirSync(calls)) rmSync(join(calls, f))
+    const [args] = await run([ev("session.execution.started"), ev("session.text.ended", { text }), ev("session.execution.succeeded")])
+    assert.equal(split(args).body, want, text)
+  }
+})
+
+test("backslashes in the body are escaped for notify-send", async () => {
+  const [args] = await run([
+    ev("session.execution.started"),
+    ev("session.text.ended", { text: String.raw`Fixed src\new\tab.go` }),
+    ev("session.tool.input.started", { id: "t1", name: "read" }),
+    ev("session.tool.called", { id: "t1", input: { filePath: String.raw`C:\temp\x` } }),
+    ev("session.tool.success", { id: "t1" }),
+    ev("session.execution.succeeded"),
+  ])
+  assert.equal(split(args).body, String.raw`Fixed src\\new\\tab.go` + "\nLast step: " + String.raw`read: C:\\temp\\x`)
+})
+
+test("malformed events are skipped without ending the subscription", async () => {
+  const [args] = await run([
+    { type: "session.created", data: { title: "no id" } },
+    { type: "session.execution.started" },
+    { type: "session.tool.called", data: { sessionID: sid, id: "t1", input: null } },
+    { type: "permission.asked", data: { resources: "not an array" } },
+    ev("session.execution.started"),
+    ev("session.execution.succeeded"),
+  ])
+  assert.equal(split(args).body, "Task finished")
+})
+
+test("a session first seen with a parent is treated as a subagent", async () => {
+  const calls = await run(
+    [
+      { type: "session.execution.started", data: { sessionID: "ses_old_child", parentID: sid } },
+      { type: "session.execution.succeeded", data: { sessionID: "ses_old_child" } },
+    ],
+    { expect: 0 },
+  )
+  assert.deepEqual(calls, [])
+})
+
+test("session state stays bounded and running sessions are kept", async () => {
+  const events = [ev("session.created", { title: "Long task" }), ev("session.execution.started")]
+  for (let i = 0; i < 500; i++) events.push({ type: "session.created", data: { sessionID: "ses_x" + i, title: "x" } })
+  events.push(ev("session.execution.succeeded"))
+  const [args] = await run(events)
+  assert.equal(split(args).summary, "OpenCode finished: Long task")
+})
+
 test("finished task without a reply reports the last completed todo", async () => {
   const [args] = await run([
     ev("session.execution.started"),

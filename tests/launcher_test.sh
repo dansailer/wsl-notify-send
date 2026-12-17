@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The caller's own settings (for example an exported WSL_NOTIFY_SEND_EXE)
+# must not change which backend the tests reach.
+while IFS= read -r name; do unset "$name"; done < <(compgen -e WSL_NOTIFY_SEND_)
+
 root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 launcher="$root_dir/notify-send"
 # Run a copy without a companion notify-send.exe next to it, so the build

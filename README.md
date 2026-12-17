@@ -193,6 +193,24 @@ Windows Terminal it does nothing. The handler accepts only that URI shape and
 only focuses Windows Terminal, so other programs opening such a link cannot
 make it do anything else. To remove the protocol, delete the registry key.
 
+The handler path is wherever `notify-send.exe` ran from. After
+`mise run install-wsl` that is inside the WSL file system
+(`\\wsl.localhost\<distro>\home\…\.local\bin\notify-send.exe`), so:
+
+- a click while the distro is stopped starts WSL first, which takes a few
+  seconds;
+- if Windows asks "Do you want to run this file?" on click, copy
+  `notify-send.exe` to a Windows folder such as `%LOCALAPPDATA%\wsl-notify-send\`
+  and point `WSL_NOTIFY_SEND_EXE` at it (for example
+  `/mnt/c/Users/<you>/AppData/Local/wsl-notify-send/notify-send.exe`); the
+  next toast re-registers that path;
+- with several distros, the protocol points at the `notify-send.exe` that sent
+  the most recent `--focus-on-click` toast. Any of them can handle the click.
+
+`conhost.exe --headless` is an undocumented but long-standing conhost switch.
+If a console window or Windows Terminal tab ever flashes on click, report it
+with your Windows build number.
+
 ## Defaults
 
 **App name.** Without `-a`/`--app-name`, the toast is labelled with the WSL
@@ -233,7 +251,7 @@ Titles and bodies longer than 1024 characters are shortened with `…`.
 | --- | --- |
 | `WSL_NOTIFY_SEND_EXE` | Path of `notify-send.exe` if it cannot be found automatically. |
 | `WSL_NOTIFY_SEND_ICON` | Image used as the default icon; `none` shows no default icon. A WSL path is converted. |
-| `WSL_NOTIFY_SEND_SKIP_IF_FOCUSED`, `WSL_NOTIFY_SEND_MATCH_TITLE`, `WSL_NOTIFY_SEND_FOCUS_ON_CLICK` | Defaults for the [Windows Terminal](#windows-terminal) options. |
+| `WSL_NOTIFY_SEND_SKIP_IF_FOCUSED`, `WSL_NOTIFY_SEND_MATCH_TITLE`, `WSL_NOTIFY_SEND_FOCUS_ON_CLICK` | Defaults for the [Windows Terminal](#windows-terminal) options. An invalid `WSL_NOTIFY_SEND_MATCH_TITLE` (control characters or more than 256 characters) is ignored, with a warning under `WSL_NOTIFY_SEND_DEBUG=1`; an invalid `--match-title` is an error. |
 | `WSL_NOTIFY_SEND_DEBUG` | `1` prints which backend starts, why a toast was skipped, and click-handler problems. |
 
 ## Exit codes
@@ -317,6 +335,16 @@ sleep 5; ./notify-send --skip-if-focused --match-title "${WT_SESSION:0:8}" "Show
 # click-to-focus: switch to another tab or minimise, then click the toast
 sleep 5; ./notify-send --focus-on-click --match-title "${WT_SESSION:0:8}" "Click me" "Brings this tab back"
 ```
+
+For click-to-focus, also check that:
+
+- no console window or tab flashes when you click (Windows 11 with Windows
+  Terminal as the default terminal is the interesting case);
+- the window really comes to the front rather than only flashing in the
+  taskbar, including when another application has focus;
+- a minimised window is restored with the right tab selected;
+- clicking an old toast in the notification centre after closing its tab
+  focuses the most recent Windows Terminal window instead.
 
 For OpenCode, install the plugin, start `opencode`, ask it to run a command
 that needs permission, and switch to another window before it asks.

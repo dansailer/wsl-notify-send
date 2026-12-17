@@ -67,8 +67,11 @@ func runLinux(args []string, stdout, stderr io.Writer) int {
 var forwardedEnv = []string{iconOverrideEnv, envSkipIfFocused, envMatchTitle, envFocusOnClick, envDebug}
 
 // wslenvWith returns current with every set forwardedEnv variable added,
-// keeping existing entries (and their flags) unchanged.
+// keeping existing entries (and their flags) unchanged. The one exception is
+// WSL_NOTIFY_SEND_ICON: runLinux has already converted it to a Windows path,
+// so a path flag such as /p would make WSL convert it a second time.
 func wslenvWith(current string, lookup func(string) (string, bool)) string {
+	_, iconSet := lookup(iconOverrideEnv)
 	listed := map[string]bool{}
 	var entries []string
 	for _, entry := range strings.Split(current, ":") {
@@ -76,6 +79,9 @@ func wslenvWith(current string, lookup func(string) (string, bool)) string {
 			continue
 		}
 		name, _, _ := strings.Cut(entry, "/")
+		if name == iconOverrideEnv && iconSet {
+			entry = name
+		}
 		listed[name] = true
 		entries = append(entries, entry)
 	}
