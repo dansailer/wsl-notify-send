@@ -114,7 +114,9 @@ func findProcs(procs ...*syscall.LazyProc) error {
 // alone. The returned function undoes a successful initialisation.
 func initApartment(name string, initialize, uninitialize *syscall.LazyProc, args ...uintptr) (func(), error) {
 	hr, _, _ := initialize.Call(args...)
-	if hr == rpcEChangedMode {
+	// An HRESULT is 32 bits; the upper half of the return register is not
+	// defined by the calling convention.
+	if hr&0xFFFFFFFF == rpcEChangedMode {
 		return noop, nil
 	}
 	if err := hresultError(name, hr); err != nil {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // Windows Terminal integration. The platform-independent rules live here so
@@ -56,6 +57,28 @@ func windowWithTitle(windows []terminalWindow, title string) uintptr {
 		}
 	}
 	return 0
+}
+
+// chooseTerminalTab finds the window that holds the tab whose title contains
+// title. The fast path needs no UI Automation: a window whose title matches
+// already shows that tab. Otherwise viaUIA selects the tab; it is given at
+// most timeout, after which the caller falls back to the most recent window.
+func chooseTerminalTab(windows []terminalWindow, title string, viaUIA func([]uintptr, string) uintptr, timeout time.Duration) uintptr {
+	if hwnd := windowWithTitle(windows, title); hwnd != 0 {
+		return hwnd
+	}
+	handles := make([]uintptr, len(windows))
+	for i, w := range windows {
+		handles[i] = w.HWND
+	}
+	result := make(chan uintptr, 1)
+	go func() { result <- viaUIA(handles, title) }()
+	select {
+	case hwnd := <-result:
+		return hwnd
+	case <-time.After(timeout):
+		return 0
+	}
 }
 
 // baseName returns the last element of a Windows or slash-separated path.

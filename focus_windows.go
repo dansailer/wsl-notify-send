@@ -156,22 +156,9 @@ const uiaTimeout = 5 * time.Second
 // tab of some Windows Terminal window, that window's title matches. Only
 // otherwise does it ask UI Automation to select the tab.
 func selectTerminalTab(title string) uintptr {
-	windows := listTerminalWindows()
-	if hwnd := windowWithTitle(windows, title); hwnd != 0 {
+	hwnd := chooseTerminalTab(listTerminalWindows(), title, selectTabWithUIA, uiaTimeout)
+	if hwnd != 0 && isTerminalWindow(hwnd) {
 		return hwnd
-	}
-	handles := make([]uintptr, len(windows))
-	for i, w := range windows {
-		handles[i] = w.HWND
-	}
-	result := make(chan uintptr, 1)
-	go func() { result <- selectTabWithUIA(handles, title) }()
-	select {
-	case hwnd := <-result:
-		if isTerminalWindow(hwnd) {
-			return hwnd
-		}
-	case <-time.After(uiaTimeout):
 	}
 	return 0
 }
