@@ -4,9 +4,11 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -16,7 +18,9 @@ import (
 // use without any extra modules. The payload and app ID are passed through the
 // environment, so notification text never becomes part of a command line or
 // script. It also registers the app ID under HKCU so Windows shows the app
-// name on the toast and in the notification centre.
+// name on the toast and in the notification centre. With --focus-on-click it
+// also registers the per-user wsl-notify-send: URL protocol that handles
+// clicks; failing registrations never stop the toast.
 const toastScript = `$ErrorActionPreference = 'Stop'
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
@@ -29,6 +33,21 @@ try {
     New-ItemProperty -LiteralPath $key -Name DisplayName -Value $appID -PropertyType String -Force | Out-Null
   }
 } catch { }
+$command = $env:WSL_NOTIFY_SEND_PROTOCOL_COMMAND
+if ($command) {
+  try {
+    $key = 'HKCU:\Software\Classes\wsl-notify-send'
+    $commandKey = $key + '\shell\open\command'
+    if ((Get-ItemProperty -LiteralPath $commandKey -Name '(default)' -ErrorAction SilentlyContinue).'(default)' -ne $command) {
+      foreach ($path in @($key, ($key + '\shell'), ($key + '\shell\open'), $commandKey)) {
+        if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path | Out-Null }
+      }
+      Set-ItemProperty -LiteralPath $key -Name '(default)' -Value 'URL:wsl-notify-send'
+      Set-ItemProperty -LiteralPath $key -Name 'URL Protocol' -Value ''
+      Set-ItemProperty -LiteralPath $commandKey -Name '(default)' -Value $command
+    }
+  } catch { }
+}
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml($env:WSL_NOTIFY_SEND_TOAST_XML)
 $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
@@ -36,8 +55,9 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 `
 
 const (
-	envToastXML = "WSL_NOTIFY_SEND_TOAST_XML"
-	envAppID    = "WSL_NOTIFY_SEND_APP_ID"
+	envToastXML        = "WSL_NOTIFY_SEND_TOAST_XML"
+	envAppID           = "WSL_NOTIFY_SEND_APP_ID"
+	envProtocolCommand = "WSL_NOTIFY_SEND_PROTOCOL_COMMAND"
 )
 
 // powershellPath finds Windows PowerShell 5.1, which ships with every
@@ -49,7 +69,7 @@ func powershellPath() string {
 	}
 	if root != "" {
 		candidate := filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-		if _, err := os.Stat(candidate); err == nil {
+		if _, err := os.Stat(candidate); err == nil { //nolint:gosec // fixed path under the Windows directory
 			return candidate
 		}
 	}
@@ -59,9 +79,11 @@ func powershellPath() string {
 	return "powershell.exe"
 }
 
-var runToastScript = func(appID, xml string) error {
-	cmd := exec.Command(powershellPath(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", toastScript)
-	cmd.Env = toastEnv(os.Environ(), xml, appID)
+// runToastScript shows the toast. protocol is the click handler command to
+// register, or empty.
+var runToastScript = func(appID, xml, protocol string) error {
+	cmd := exec.Command(powershellPath(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", toastScript) //nolint:gosec // fixed script; the payload is passed in the environment
+	cmd.Env = withEnv(os.Environ(), map[string]string{envToastXML: xml, envAppID: appID, envProtocolCommand: protocol})
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -70,18 +92,41 @@ var runToastScript = func(appID, xml string) error {
 	return nil
 }
 
-// toastEnv returns environ with the payload variables set. Existing entries
-// with the same names are dropped, because Windows uses the first occurrence.
-func toastEnv(environ []string, xml, appID string) []string {
-	env := make([]string, 0, len(environ)+2)
+// withEnv returns environ with vars set, in sorted order. Existing entries
+// with the same names (in any case) are dropped, because Windows uses the
+// first occurrence.
+func withEnv(environ []string, vars map[string]string) []string {
+	names := slices.Sorted(maps.Keys(vars))
+	env := make([]string, 0, len(environ)+len(names))
 	for _, entry := range environ {
 		name, _, _ := strings.Cut(entry, "=")
-		if strings.EqualFold(name, envToastXML) || strings.EqualFold(name, envAppID) {
-			continue
+		if !slices.ContainsFunc(names, func(v string) bool { return strings.EqualFold(v, name) }) {
+			env = append(env, entry)
 		}
-		env = append(env, entry)
 	}
-	return append(env, envToastXML+"="+xml, envAppID+"="+appID)
+	for _, name := range names {
+		env = append(env, name+"="+vars[name])
+	}
+	return env
+}
+
+// protocolCommand is the registry command that handles toast clicks. It runs
+// this executable through a headless console host, so a click never opens a
+// console window (or a Windows Terminal tab, when Windows Terminal is the
+// default terminal). Without conhost.exe it runs the executable directly.
+func protocolCommand() string {
+	exe, err := os.Executable()
+	if err != nil || strings.ContainsAny(exe, `"%`) {
+		return ""
+	}
+	handler := `"` + exe + `" --handle-uri "%1"`
+	if root := os.Getenv("SystemRoot"); root != "" {
+		conhost := filepath.Join(root, "System32", "conhost.exe")
+		if _, err := os.Stat(conhost); err == nil { //nolint:gosec // fixed path under the Windows directory
+			return `"` + conhost + `" --headless ` + handler
+		}
+	}
+	return handler
 }
 
 // registrySafeAppID replaces characters that cannot appear in a registry key
@@ -108,8 +153,21 @@ func sendWindowsNotification(request notificationRequest) error {
 	}
 	defer cleanup()
 
-	xml := toastXML(request.Summary, request.Body, icon, request.ExpireTime > 10000, request.Urgency != "critical")
-	if err := runToastScript(registrySafeAppID(request.AppName), xml); err != nil {
+	t := toast{
+		Title:  request.Summary,
+		Body:   request.Body,
+		Icon:   icon,
+		Long:   request.ExpireTime > 10000,
+		Silent: request.Urgency != "critical",
+	}
+	protocol := ""
+	if request.FocusOnClick {
+		// Without a handler command the toast simply has no click action.
+		if protocol = protocolCommand(); protocol != "" {
+			t.Launch = focusLaunchURI(request.MatchTitle)
+		}
+	}
+	if err := runToastScript(registrySafeAppID(request.AppName), t.xml(), protocol); err != nil {
 		return fmt.Errorf("could not show Windows toast: %w", err)
 	}
 	if staged {
@@ -119,9 +177,13 @@ func sendWindowsNotification(request notificationRequest) error {
 	return nil
 }
 
-// runWindows handles the plugin options (which must run on the Linux side)
-// and otherwise shows the toast.
+// runWindows handles toast clicks (--handle-uri, registered by
+// --focus-on-click), rejects the plugin options (which must run on the Linux
+// side) and otherwise shows the toast.
 func runWindows(args []string) int {
+	if len(args) > 0 && args[0] == "--handle-uri" {
+		return handleFocusURI(args[1:], os.Stderr, terminalWindows, os.Getenv(envDebug) == "1")
+	}
 	if action, _, _ := parsePluginCommand(args); action != pluginNone {
 		fmt.Fprintln(os.Stderr, "notify-send: run the OpenCode plugin options in WSL with notify-send, not with notify-send.exe")
 		return 2

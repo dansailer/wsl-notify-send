@@ -20,7 +20,16 @@ func captureSender(t *testing.T) *notificationRequest {
 		*request = value
 		return nil
 	}
+	setForeground(t, foregroundWindow{}, false)
 	return request
+}
+
+// setForeground fakes the focused window for --skip-if-focused.
+func setForeground(t *testing.T, fg foregroundWindow, ok bool) {
+	t.Helper()
+	original := currentForegroundWindow
+	t.Cleanup(func() { currentForegroundWindow = original })
+	currentForegroundWindow = func() (foregroundWindow, bool) { return fg, ok }
 }
 
 func TestRunMiseInvocation(t *testing.T) {

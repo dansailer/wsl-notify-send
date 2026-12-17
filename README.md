@@ -10,7 +10,11 @@ It is built for two uses, and works for any tool that calls `notify-send`:
 - **mise dotfile sync alerts.** When a sync conflict pauses syncing, mise runs
   `notify-send` ([mise conflict notifications](https://mise.jdx.dev/history.html#conflict-notifications)).
 - **OpenCode alerts.** A bundled OpenCode plugin calls `notify-send` when
-  OpenCode waits for your input and when a session finishes.
+  OpenCode waits for your input and when a task finishes, with the step it
+  completed.
+
+In Windows Terminal it can skip toasts for the tab you are looking at and
+bring that tab back when you click a toast (see [Windows Terminal](#windows-terminal)).
 
 ## Quick start
 
@@ -50,7 +54,9 @@ Windows paths, adds the default app name when none is given, and starts
 and shows it with Windows PowerShell 5.1, which ships with Windows and can call
 the Windows toast API. The text, app name and icon path are passed to
 PowerShell through environment variables, never on its command line, and XML
-characters are escaped.
+characters are escaped. The Linux `notify-send` adds the
+`WSL_NOTIFY_SEND_*` variables that are set to `WSLENV`, so they reach
+`notify-send.exe`.
 
 ## Requirements
 
@@ -101,17 +107,91 @@ with a notification: `notify-send install` still shows a toast titled
 "install". They print what they did and exit without showing a toast. Run them
 in WSL, where OpenCode runs; `notify-send.exe` rejects them.
 
-The plugin shows a toast for these OpenCode events:
+The plugin shows a toast only when you are needed:
 
-| Event | Toast |
+| OpenCode V2 event | Toast |
 | --- | --- |
-| Permission requested | "OpenCode needs permission" with the action and resources (critical) |
-| Question or form | "OpenCode needs your input" with the form title (critical) |
-| Session finished after being busy | "OpenCode: Session finished" |
+| `permission.asked` | "OpenCode needs permission" with the request (critical) |
+| `form.created` (a question) | "OpenCode needs your input" with the form title (critical) |
+| `session.execution.succeeded` | "OpenCode finished: *session title*" with the first line of OpenCode's last reply and the last completed step, such as `Last step: bash: Run unit tests` or `Last step: Completed: Write docs` (from the todo list) |
+| `session.execution.failed` | "OpenCode failed: *session title*" with the error (critical) |
+
+Subagent sessions, interrupted tasks and every intermediate step stay silent.
+OpenCode V2 declares `session.idle` and `session.status` but does not emit
+them ([anomalyco/opencode#55358](https://github.com/anomalyco/opencode/issues/55358)),
+so the plugin uses the `session.execution.*` events.
 
 It calls `notify-send --app-name opencode`, so `notify-send` must be on the
 `PATH` of the OpenCode process. Failures are ignored, so the plugin can never
 break OpenCode.
+
+In Windows Terminal (`WT_SESSION` is set), the plugin also:
+
+- sets the tab title to `opencode · <project> [<tag>]`, where `<tag>` is the
+  first 8 characters of `WT_SESSION`, which is unique for each tab;
+- passes `--skip-if-focused --focus-on-click --match-title <tag>`, so there
+  is no toast while you look at that tab, and a click brings it back.
+
+OpenCode sets the tab title itself by default. To keep the plugin's title, turn
+that off in `~/.config/opencode/cli.json`:
+
+```json
+{ "terminal": { "title": false } }
+```
+
+If you keep OpenCode's title, toasts are still shown; they just are not
+skipped for the focused tab. Outside Windows Terminal, or over SSH, the plugin
+sets no title and passes none of these options.
+
+| Variable | Effect |
+| --- | --- |
+| `WSL_NOTIFY_SEND_OPENCODE_TITLE` | Tab title template with `{project}` and `{tag}` (default `opencode · {project} [{tag}]`). Without `{tag}`, the whole title is matched. `off` leaves the title alone and drops `--match-title`. |
+| `WSL_NOTIFY_SEND_OPENCODE_SKIP_IF_FOCUSED` | `0` always shows the toast. |
+| `WSL_NOTIFY_SEND_OPENCODE_FOCUS_ON_CLICK` | `0` makes clicks do nothing. |
+
+## Windows Terminal
+
+Three options, all off by default, make toasts aware of Windows Terminal:
+
+| Option | Variable | Behaviour |
+| --- | --- | --- |
+| `--skip-if-focused` | `WSL_NOTIFY_SEND_SKIP_IF_FOCUSED=1` | No toast while a Windows Terminal window is the foreground window. Another application or terminal in the foreground never suppresses a toast. |
+| `--match-title=TEXT` | `WSL_NOTIFY_SEND_MATCH_TITLE=TEXT` | Narrows both other options to the tab whose title contains `TEXT` (ignoring case). Alone it does nothing. |
+| `--focus-on-click` | `WSL_NOTIFY_SEND_FOCUS_ON_CLICK=1` | Clicking the toast restores and focuses Windows Terminal, and selects the matching tab. |
+
+Command-line options win over the variables. A skipped toast exits with `0`;
+set `WSL_NOTIFY_SEND_DEBUG=1` to see why it was skipped.
+
+**How the focus check works.** Windows Terminal titles its window after the
+selected tab. `notify-send.exe` asks Windows for the foreground window, its
+process and its title, and skips the toast only when the process is
+`WindowsTerminal.exe` and the title matches. It checks keyboard focus, so a
+terminal visible on another screen while you type elsewhere still gets a toast.
+
+**Tab matching for your own commands.** Put the same tag in your shell's tab
+title, for example in `~/.bashrc`:
+
+```bash
+if [[ -n "${WT_SESSION:-}" ]]; then
+  export WSL_NOTIFY_SEND_MATCH_TITLE="${WT_SESSION:0:8}"
+  PROMPT_COMMAND='printf "\e]2;%s [%s]\a" "${PWD##*/}" "$WSL_NOTIFY_SEND_MATCH_TITLE"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+fi
+```
+
+Then `WSL_NOTIFY_SEND_SKIP_IF_FOCUSED=1 mise ...` alerts are skipped only
+while that tab is selected.
+
+**Click-to-focus.** `--focus-on-click` registers a per-user URL protocol,
+`wsl-notify-send:`, under `HKCU\Software\Classes\wsl-notify-send` (no admin
+rights; it is rewritten only when the path of `notify-send.exe` changes) and
+gives the toast the launch URI `wsl-notify-send://focus?title=<match title>`.
+A click runs `notify-send.exe --handle-uri <uri>` through
+`conhost.exe --headless`, so no console window opens. It selects the tab with
+Windows UI Automation, then restores and focuses its window; without a
+matching tab it focuses the most recent Windows Terminal window, and without
+Windows Terminal it does nothing. The handler accepts only that URI shape and
+only focuses Windows Terminal, so other programs opening such a link cannot
+make it do anything else. To remove the protocol, delete the registry key.
 
 ## Defaults
 
@@ -140,6 +220,7 @@ The reference interface is libnotify's
 | `-p`, `--print-id`, `--id-fd=FD` | Return a generated notification ID. |
 | `-c`, `--category`, `-e`, `--transient`, `-h`, `--hint`, `-r`, `--replace-id`, `-w`, `--wait`, `-A`, `--action`, `--selected-action-fd`, `--activation-token-fd` | Accepted for compatibility; Windows has no equivalent. |
 | `-?`, `--help`, `-v`, `--version`, `--debug` | Help, version, backend diagnostics. |
+| `--skip-if-focused`, `--match-title=TEXT`, `--focus-on-click` | Windows Terminal integration (see [Windows Terminal](#windows-terminal)). |
 | `--install-opencode-plugin`, `--uninstall-opencode-plugin`, `--print-opencode-plugin`, `--force` | Manage the OpenCode plugin (see [OpenCode](#opencode)). |
 
 Combined boolean short options such as `-ep` work as in libnotify. The `--`
@@ -152,7 +233,8 @@ Titles and bodies longer than 1024 characters are shortened with `…`.
 | --- | --- |
 | `WSL_NOTIFY_SEND_EXE` | Path of `notify-send.exe` if it cannot be found automatically. |
 | `WSL_NOTIFY_SEND_ICON` | Image used as the default icon; `none` shows no default icon. A WSL path is converted. |
-| `WSL_NOTIFY_SEND_DEBUG` | `1` makes the Linux `notify-send` print which backend it starts. |
+| `WSL_NOTIFY_SEND_SKIP_IF_FOCUSED`, `WSL_NOTIFY_SEND_MATCH_TITLE`, `WSL_NOTIFY_SEND_FOCUS_ON_CLICK` | Defaults for the [Windows Terminal](#windows-terminal) options. |
+| `WSL_NOTIFY_SEND_DEBUG` | `1` prints which backend starts, why a toast was skipped, and click-handler problems. |
 
 ## Exit codes
 
@@ -174,6 +256,11 @@ Titles and bodies longer than 1024 characters are shortened with `…`.
   (`/etc/wsl.conf`). Run with `--debug` to see whether Windows accepted it.
 - **mise alerts are missing**: check `command -v notify-send` and
   `mise dot notify`.
+- **Toasts never appear while working in Windows Terminal**: that is
+  `--skip-if-focused`; add `--match-title` to limit it to one tab, or set
+  `WSL_NOTIFY_SEND_DEBUG=1` to see each skip.
+- **OpenCode toasts appear for the focused tab**: OpenCode replaced the tab
+  title; set `"terminal": { "title": false }` in `~/.config/opencode/cli.json`.
 - **OpenCode alerts are missing**: check that the plugin file exists
   (`notify-send --print-opencode-plugin` shows its content), that OpenCode was
   restarted, and that `notify-send` is on OpenCode's `PATH`.
@@ -190,7 +277,9 @@ mise run check    # dependencies, lint, shellcheck, jactionlint, govulncheck, bu
 
 GitHub Actions workflows are linted with [jactionlint](https://github.com/jdx/jactionlint).
 CI runs the same mise tasks. The OpenCode plugin lives in `opencode-plugin.js`
-and is embedded in the binary; that file is the only copy.
+and is embedded in the binary; that file is the only copy. `mise run test-plugin`
+tests it with Node's built-in test runner against a fake event stream; Node is
+pinned in `mise.toml` for that alone, and no npm packages are used.
 
 Real toasts can only be checked from WSL on Windows:
 
@@ -219,6 +308,14 @@ WSL_NOTIFY_SEND_ICON=none ./notify-send "No icon" "Plain toast"
 
 # OpenCode plugin
 XDG_CONFIG_HOME="$(mktemp -d)" ./notify-send --install-opencode-plugin
+
+# Windows Terminal: no toast while this tab is focused, one when it is not
+printf '\e]2;%s\a' "test [${WT_SESSION:0:8}]"
+WSL_NOTIFY_SEND_DEBUG=1 ./notify-send --skip-if-focused --match-title "${WT_SESSION:0:8}" "Skipped" "This tab is focused"
+sleep 5; ./notify-send --skip-if-focused --match-title "${WT_SESSION:0:8}" "Shown" "Switch away within 5 s"
+
+# click-to-focus: switch to another tab or minimise, then click the toast
+sleep 5; ./notify-send --focus-on-click --match-title "${WT_SESSION:0:8}" "Click me" "Brings this tab back"
 ```
 
 For OpenCode, install the plugin, start `opencode`, ask it to run a command

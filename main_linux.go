@@ -41,7 +41,8 @@ func runLinux(args []string, stdout, stderr io.Writer) int {
 	if override := os.Getenv(iconOverrideEnv); override != "" {
 		_ = os.Setenv(iconOverrideEnv, convertIconPath(override))
 	}
-	if os.Getenv("WSL_NOTIFY_SEND_DEBUG") == "1" {
+	_ = os.Setenv("WSLENV", wslenvWith(os.Getenv("WSLENV"), os.LookupEnv))
+	if os.Getenv(envDebug) == "1" {
 		writef(stderr, "notify-send: invoking Windows backend %s\n", backend)
 	}
 
@@ -59,6 +60,31 @@ func runLinux(args []string, stdout, stderr io.Writer) int {
 		return 126
 	}
 	return 0
+}
+
+// forwardedEnv are the variables notify-send.exe reads. WSL passes a variable
+// to Windows processes only when WSLENV lists it.
+var forwardedEnv = []string{iconOverrideEnv, envSkipIfFocused, envMatchTitle, envFocusOnClick, envDebug}
+
+// wslenvWith returns current with every set forwardedEnv variable added,
+// keeping existing entries (and their flags) unchanged.
+func wslenvWith(current string, lookup func(string) (string, bool)) string {
+	listed := map[string]bool{}
+	var entries []string
+	for _, entry := range strings.Split(current, ":") {
+		if entry == "" {
+			continue
+		}
+		name, _, _ := strings.Cut(entry, "/")
+		listed[name] = true
+		entries = append(entries, entry)
+	}
+	for _, name := range forwardedEnv {
+		if _, set := lookup(name); set && !listed[name] {
+			entries = append(entries, name)
+		}
+	}
+	return strings.Join(entries, ":")
 }
 
 func isHelpOrVersion(args []string) bool {
@@ -108,20 +134,28 @@ var iconOptions = map[string]bool{
 
 // convertIconArgs converts icon paths in all notify-send spellings:
 // "--icon PATH", "--icon=PATH", "-i PATH", "-i=PATH" and "-iPATH" (same for
-// -n/--app-icon). Arguments after -- are left unchanged.
+// -n/--app-icon). The separate value of another option, such as
+// "--match-title -i", is never treated as an option. Arguments after -- are
+// left unchanged.
 func convertIconArgs(args []string) []string {
 	converted := make([]string, 0, len(args))
-	next := false
+	iconValue, otherValue := false, false
 	for _, arg := range args {
 		switch {
+		case iconValue:
+			converted = append(converted, convertIconPath(arg))
+			iconValue = false
+		case otherValue:
+			converted = append(converted, arg)
+			otherValue = false
 		case arg == "--":
 			return append(converted, args[len(converted):]...)
-		case next:
-			converted = append(converted, convertIconPath(arg))
-			next = false
 		case iconOptions[arg]:
 			converted = append(converted, arg)
-			next = true
+			iconValue = true
+		case valueOptions[arg]:
+			converted = append(converted, arg)
+			otherValue = true
 		default:
 			converted = append(converted, convertAttachedIcon(arg))
 		}
@@ -154,7 +188,7 @@ var valueOptions = map[string]bool{
 	"--category": true, "-c": true, "--hint": true, "-h": true,
 	"--id-fd": true, "--replace-id": true, "-r": true,
 	"--action": true, "-A": true, "--selected-action-fd": true, "--activation-token-fd": true,
-	"--app-name": true, "-a": true,
+	"--app-name": true, "-a": true, "--match-title": true,
 }
 
 // hasAppName reports whether the caller passed -a/--app-name before --.

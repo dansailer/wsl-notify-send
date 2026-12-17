@@ -6,40 +6,54 @@ import (
 	"unicode/utf8"
 )
 
-// toastXML builds the Windows toast payload (ToastGeneric template).
-// Text is escaped by encoding/xml; characters that XML 1.0 cannot represent
-// are dropped.
 // maxToastText is the longest title or body sent to Windows. Toasts show only
 // a few lines, and Windows limits the size of a process environment block,
 // which carries the payload to PowerShell.
 const maxToastText = 1024
 
-func toastXML(title, body, icon string, long, silent bool) string {
-	title = truncateText(title)
-	body = truncateText(body)
+// toast is the content of one Windows toast.
+type toast struct {
+	Title  string
+	Body   string
+	Icon   string // image path or URI; empty for none
+	Launch string // protocol URI opened when the toast is clicked; empty for none
+	Long   bool   // long display duration
+	Silent bool   // no sound
+}
+
+// xml builds the Windows toast payload (ToastGeneric template). Text and
+// attributes are escaped by encoding/xml; characters that XML 1.0 cannot
+// represent are dropped.
+func (t toast) xml() string {
 	var b strings.Builder
 	b.WriteString(`<toast duration="`)
-	if long {
+	if t.Long {
 		b.WriteString("long")
 	} else {
 		b.WriteString("short")
 	}
-	b.WriteString(`"><visual><binding template="ToastGeneric">`)
-	if icon != "" {
+	b.WriteString(`"`)
+	if t.Launch != "" {
+		b.WriteString(` activationType="protocol" launch="`)
+		b.WriteString(escapeXML(t.Launch))
+		b.WriteString(`"`)
+	}
+	b.WriteString(`><visual><binding template="ToastGeneric">`)
+	if t.Icon != "" {
 		b.WriteString(`<image placement="appLogoOverride" src="`)
-		b.WriteString(escapeXML(icon))
+		b.WriteString(escapeXML(t.Icon))
 		b.WriteString(`"/>`)
 	}
 	b.WriteString("<text>")
-	b.WriteString(escapeXML(title))
+	b.WriteString(escapeXML(truncateText(t.Title)))
 	b.WriteString("</text>")
-	if body != "" {
+	if body := truncateText(t.Body); body != "" {
 		b.WriteString("<text>")
 		b.WriteString(escapeXML(body))
 		b.WriteString("</text>")
 	}
 	b.WriteString("</binding></visual>")
-	if silent {
+	if t.Silent {
 		b.WriteString(`<audio silent="true"/>`)
 	} else {
 		b.WriteString(`<audio src="ms-winsoundevent:Notification.Default"/>`)

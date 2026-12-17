@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,7 +18,7 @@ type pushedToast struct {
 	xml   string
 }
 
-func replaceToastRunner(t *testing.T, run func(appID, xml string) error) {
+func replaceToastRunner(t *testing.T, run func(appID, xml, protocol string) error) {
 	t.Helper()
 	original := runToastScript
 	runToastScript = run
@@ -41,7 +42,7 @@ func TestSendWindowsNotificationMapsRequestAndCleansIcon(t *testing.T) {
 	}
 
 	var pushed *pushedToast
-	replaceToastRunner(t, func(appID, xml string) error {
+	replaceToastRunner(t, func(appID, xml, _ string) error {
 		pushed = &pushedToast{appID, xml}
 		return nil
 	})
@@ -90,7 +91,7 @@ func iconFromXML(t *testing.T, xml string) string {
 func TestSendWindowsNotificationUsesDefaultIcon(t *testing.T) {
 	isolateIconCache(t)
 	var pushed *pushedToast
-	replaceToastRunner(t, func(appID, xml string) error {
+	replaceToastRunner(t, func(appID, xml, _ string) error {
 		pushed = &pushedToast{appID, xml}
 		return nil
 	})
@@ -117,7 +118,7 @@ func TestSendWindowsNotificationUsesDefaultIcon(t *testing.T) {
 func TestSendWindowsNotificationHonoursIconOverride(t *testing.T) {
 	isolateIconCache(t)
 	var pushed *pushedToast
-	replaceToastRunner(t, func(appID, xml string) error {
+	replaceToastRunner(t, func(appID, xml, _ string) error {
 		pushed = &pushedToast{appID, xml}
 		return nil
 	})
@@ -154,7 +155,7 @@ func TestSendWindowsNotificationHonoursIconOverride(t *testing.T) {
 func TestSendWindowsNotificationWrapsPushError(t *testing.T) {
 	isolateIconCache(t)
 	wantErr := errors.New("toast unavailable")
-	replaceToastRunner(t, func(string, string) error { return wantErr })
+	replaceToastRunner(t, func(string, string, string) error { return wantErr })
 
 	err := sendWindowsNotification(notificationRequest{Summary: "Title"})
 	if !errors.Is(err, wantErr) || !strings.Contains(err.Error(), "could not show Windows toast") {
@@ -175,11 +176,83 @@ func TestRegistrySafeAppID(t *testing.T) {
 	}
 }
 
-func TestToastEnvOverridesExistingPayloadVariables(t *testing.T) {
-	got := toastEnv([]string{"PATH=/bin", "wsl_notify_send_toast_xml=old", envAppID + "=old"}, "<toast/>", "Ubuntu")
-	want := []string{"PATH=/bin", envToastXML + "=<toast/>", envAppID + "=Ubuntu"}
+func TestWithEnvOverridesExistingVariables(t *testing.T) {
+	got := withEnv([]string{"PATH=/bin", "wsl_notify_send_toast_xml=old", envAppID + "=old"}, map[string]string{envToastXML: "<toast/>", envAppID: "Ubuntu"})
+	want := []string{"PATH=/bin", envAppID + "=Ubuntu", envToastXML + "=<toast/>"}
 	if !slices.Equal(got, want) {
-		t.Fatalf("toastEnv() = %q, want %q", got, want)
+		t.Fatalf("withEnv() = %q, want %q", got, want)
+	}
+}
+
+func TestSendWindowsNotificationFocusOnClick(t *testing.T) {
+	isolateIconCache(t)
+	var xml, protocol string
+	replaceToastRunner(t, func(_, x, p string) error { xml, protocol = x, p; return nil })
+
+	if err := sendWindowsNotification(notificationRequest{Summary: "Done", FocusOnClick: true, MatchTitle: "3f5f2596"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(xml, `activationType="protocol" launch="wsl-notify-send://focus?title=3f5f2596"`) {
+		t.Fatalf("toast XML = %s", xml)
+	}
+	exe, _ := os.Executable()
+	if !strings.Contains(protocol, `"`+exe+`" --handle-uri "%1"`) {
+		t.Fatalf("protocol command = %q", protocol)
+	}
+
+	if err := sendWindowsNotification(notificationRequest{Summary: "Done"}); err != nil {
+		t.Fatal(err)
+	}
+	if protocol != "" || strings.Contains(xml, "launch=") {
+		t.Fatalf("without --focus-on-click: protocol %q, xml %s", protocol, xml)
+	}
+}
+
+func TestProtocolCommandUsesHeadlessConsoleHost(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("SystemRoot", root)
+	if got := protocolCommand(); strings.Contains(got, "conhost") || !strings.HasSuffix(got, `--handle-uri "%1"`) {
+		t.Fatalf("without conhost.exe: %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "System32"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	conhost := filepath.Join(root, "System32", "conhost.exe")
+	if err := os.WriteFile(conhost, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := protocolCommand(); !strings.HasPrefix(got, `"`+conhost+`" --headless "`) {
+		t.Fatalf("with conhost.exe: %q", got)
+	}
+}
+
+func TestRunWindowsHandleURIRejectsInvalidInput(t *testing.T) {
+	for _, args := range [][]string{{"--handle-uri"}, {"--handle-uri", "https://example.com"}, {"--handle-uri", "wsl-notify-send://focus", "extra"}} {
+		if code := runWindows(args); code != 2 {
+			t.Errorf("runWindows(%q) = %d, want 2", args, code)
+		}
+	}
+}
+
+func TestWin32HelpersFailOpen(t *testing.T) {
+	// These must never panic, whatever window (if any) has focus on the test machine.
+	_, _ = foregroundWindowInfo()
+	if isTerminalWindow(0) || activateWindow(0) {
+		t.Fatal("handle 0 treated as a Windows Terminal window")
+	}
+	if hwnd := findTerminalWindow(); hwnd != 0 && !isTerminalWindow(hwnd) {
+		t.Fatalf("findTerminalWindow returned a non-terminal window %d", hwnd)
+	}
+}
+
+func TestPowerShellScriptsParse(t *testing.T) {
+	const check = `$errors = $null; [System.Management.Automation.Language.Parser]::ParseInput($env:SCRIPT_TO_CHECK, [ref]$null, [ref]$errors) | Out-Null; if ($errors) { $errors | ForEach-Object { $_.Message }; exit 1 }`
+	for name, script := range map[string]string{"toast": toastScript, "select tab": selectTabScript} {
+		cmd := exec.Command(powershellPath(), "-NoProfile", "-NonInteractive", "-Command", check)
+		cmd.Env = withEnv(os.Environ(), map[string]string{"SCRIPT_TO_CHECK": script})
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s script: %v: %s", name, err, out)
+		}
 	}
 }
 

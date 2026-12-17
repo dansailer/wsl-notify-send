@@ -16,6 +16,7 @@ GOTOOLCHAIN = "local"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 jactionlint = "2.7.2"
 lefthook = "2.1.12"
+node = "24.24.0"   # only to test the embedded OpenCode plugin; no npm packages
 
 [tasks.build-windows]
 description = "Build the Windows notification backend (notify-send.exe)"
@@ -57,6 +58,11 @@ fi
 '''
 run_windows = "go test -race -count=1 ./..."
 
+[tasks.test-plugin]
+description = "Test the embedded OpenCode plugin with Node's built-in test runner (no npm packages)"
+# setsid detaches the tests from the terminal, so the plugin cannot retitle it.
+run = "setsid --wait node --test tests/opencode-plugin.test.mjs"
+
 [tasks.test-launcher]
 description = "Test the WSL-side notify-send against a fake Windows backend"
 depends = ["build-linux"]
@@ -75,12 +81,13 @@ description = "Format Go source files"
 run = "gofmt -w ."
 
 [tasks.lint]
-description = "Formatting check, go vet (Linux and Windows) and golangci-lint"
+description = "Formatting check, go vet and golangci-lint (Linux and Windows)"
 run = [
   { task = "fmt-check" },
   "go vet ./...",
   "env GOOS=windows go vet ./...",
   "golangci-lint run ./...",
+  "env GOOS=windows golangci-lint run ./...",
 ]
 
 [tasks.shellcheck]
@@ -111,6 +118,7 @@ run = [
   { task = "test" },
   { task = "test-windows" },
   { task = "test-launcher" },
+  { task = "test-plugin" },
 ]
 
 [tasks.test-notification]
